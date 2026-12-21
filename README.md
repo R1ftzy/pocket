@@ -1,5 +1,7 @@
 # Pocket
 
+I js wanted to claudemax my job while taking a shit, rest of the readme is claudeslop
+
 A phone-friendly web front end for [Claude Code](https://claude.com/claude-code), running on your own machine.
 
 Claude Code's desktop and editor interfaces are hard to use on a small screen. Pocket is a small web app that
