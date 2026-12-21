@@ -1,0 +1,117 @@
+# Pocket
+
+A phone-friendly web front end for [Claude Code](https://claude.com/claude-code), running on your own machine.
+
+Claude Code's desktop and editor interfaces are hard to use on a small screen. Pocket is a small web app that
+you open on your phone or laptop. It drives the Claude Code installed on your machine, with your own sign-in,
+files and chat history.
+
+## What you get
+
+- **Chats** that keep running when you close the page, with the same history as your terminal and VS Code.
+- **A home page** with chats that need an answer, chats at work, plan usage, and recent chats and folders.
+- **The controls you expect:** models, thinking effort, permission modes, slash commands, photos and files,
+  rewind, bookmarks, search and export.
+- **Tasks and agents:** watch progress, transcripts and command output, and stop them.
+- **A file browser** to look around, download files and change the working folder.
+- **Notifications** when a chat finishes or needs you.
+- **Your look:** light, dark, OLED and a glass design, colour themes, fonts, backgrounds and sizes.
+- **Installable** on a phone or laptop from the browser.
+
+## Before you install
+
+You need:
+
+- Linux with systemd
+- Node.js 20 or newer, and npm
+- Claude Code installed and signed in for your user (run `claude` once)
+- `sudo`, to install the service
+- `zip`, only to download whole folders from the file browser
+- a safe way to reach the machine from your phone, such as code-server (see [Opening Pocket](#opening-pocket))
+
+## Install
+
+```bash
+git clone <this repository> pocket-src
+cd pocket-src
+./install.sh
+```
+
+The script copies Pocket to `~/pocket`, installs its packages, and starts a service named `pocket` on port 8123.
+If the name or port is taken:
+
+```bash
+PORT=8130 SERVICE=pocket2 POCKET_DIR=~/pocket2 ./install.sh
+```
+
+You can also ask Claude Code to do it: open it in this folder and paste the prompt from
+[INSTALL-PROMPT.md](INSTALL-PROMPT.md).
+
+## Opening Pocket
+
+Pocket listens on `127.0.0.1` only. It has **no sign-in of its own**, so put it behind one.
+
+| How | Address |
+|---|---|
+| code-server | `<your code-server address>/proxy/8123/` |
+| SSH tunnel | `ssh -L 8123:127.0.0.1:8123 you@machine`, then `http://127.0.0.1:8123/` |
+
+To add it to your phone, use the browser menu, **Add to Home screen**. Notifications and installing need HTTPS
+(or `127.0.0.1`). On iPhone, notifications work only from the Home screen app.
+
+## Security
+
+**Anyone who can open Pocket can do anything your user can do on the machine.** Claude Code runs commands, and
+the file browser can read and download any file your user can read.
+
+- Never expose the port to the internet or your network without a sign-in that only you pass.
+- The server refuses websocket connections from other sites.
+- Bypass permissions is set for one chat at a time and is never the default.
+
+## Updating
+
+```bash
+cd pocket-src
+git pull
+./install.sh        # stops chats that are working
+```
+
+To wait for working chats instead, copy the changed files into `~/pocket` and run `sudo systemctl reload pocket`.
+
+## Removing
+
+```bash
+sudo systemctl disable --now pocket
+sudo rm /etc/systemd/system/pocket.service
+rm -r ~/pocket
+```
+
+Pocket's own data (notification keys, unread marks, bookmarks, uploads, cached fonts) is in
+`~/.local/state/pocket`. Your chats belong to Claude Code and stay where they are.
+
+## How it works
+
+| File | What it does |
+|---|---|
+| `server.mjs` | Starts Claude Code through the Claude Agent SDK and serves a websocket |
+| `extras.mjs` | Files, rewind, usage, MCP, rules, memory, search |
+| `push.mjs`, `public/sw.js` | Notifications |
+| `gfont.mjs` | Fetches Google fonts on the server, so the page loads nothing from other sites |
+| `public/` | The page. Plain JavaScript and CSS, no build step |
+
+Service commands: `sudo systemctl status pocket`, `journalctl -u pocket`.
+`reload` waits until no chat is working and then restarts; `restart` stops working chats at once.
+
+After a change, run `sudo systemctl reload pocket`. An open page reloads itself once.
+
+## Good to know
+
+- A chat with nothing running or scheduled is unloaded after 30 minutes. Your next message resumes it.
+- Each loaded chat is a Claude Code process and uses roughly 300 MB of memory.
+- Settings are saved in each browser.
+- With "Match VS Code" on, new chats use the model and effort in `~/.claude/settings.json`.
+- For chats open in VS Code, Pocket lists their agents but not their background commands, and cannot stop them.
+- Not covered: plugins, MCP sign-in, sandbox and Chrome settings, voice, cloud sessions and diagrams.
+
+Pocket is a personal project and is not made or endorsed by Anthropic. Claude, Claude Code and the Clawd mascot
+belong to Anthropic.

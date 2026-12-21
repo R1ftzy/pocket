@@ -1,0 +1,27 @@
+{
+  "name": "pocket",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A phone-friendly web front end for Claude Code on your own machine",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.353",
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/manrope": "^5.3.2",
+    "@fontsource-variable/newsreader": "^5.3.1",
+    "@fontsource-variable/space-grotesk": "^5.3.1",
+    "@highlightjs/cdn-assets": "^11.13.0",
+    "dompurify": "^3.5.2",
+    "katex": "^0.19.1",
+    "marked": "^18.4.2",
+    "web-push": "^4.0.0",
+    "ws": "^8.23.4"
+  }
+}
