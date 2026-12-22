@@ -7,6 +7,9 @@ import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { query, getSessionInfo, getSessionMessages, getSubagentMessages, forkSession, archiveSession, unarchiveSession, deleteSession } from '@anthropic-ai/claude-agent-sdk'
 
+import { terms, Term } from './term.mjs'
+import { usage as readUsage, machine } from './stats.mjs'
+
 const HOME = os.homedir()
 const STATE = process.env.POCKET_STATE || path.join(HOME, '.local/state/pocket')
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
@@ -40,6 +43,35 @@ export async function download(req, res) {
   if (!st.size) { fh.close(); return res.end() }
   const r = fh.createReadStream({ end: st.size - 1 }); r.on('error', () => res.destroy()); res.on('close', () => r.destroy()); r.pipe(res)
 }
+
+// ---------- uploads ----------
+// The page sends a file in parts (proxies limit the size of one request). It gets its real name only when it is complete.
+const uploads = new Map()
+const full = p => { p = String(p || ''); if (!path.isAbsolute(p) || p.includes('\0')) throw new Error('Bad path'); return path.resolve(p) }
+const plain = n => { n = String(n ?? '').trim(); if (!n || n === '.' || n === '..' || /[/\0]/.test(n) || Buffer.byteLength(n) > 250) throw new Error('That name cannot be used'); return n }
+const there = p => fsp.lstat(p).then(() => true, () => false)
+async function freeName(p) { if (!await there(p)) return p; const e = path.extname(p), b = p.slice(0, p.length - e.length); for (let n = 2; ; n++) { const q = `${b} (${n})${e}`; if (!await there(q)) return q } }
+export async function receive(req, res) {
+  const url = new URL(req.url, 'http://x'), id = url.pathname.split('/')[2], u = uploads.get(id), say = (c, o) => { res.writeHead(c, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)) }
+  if (!u) { req.resume(); return say(404, { error: 'This upload has expired. Start it again' }) }
+  if (u.busy || Number(url.searchParams.get('at')) !== u.got) { req.resume(); return say(409, { got: u.got }) }
+  try { const r = await part(u, id, req); say(200, r) } catch (e) { if (!res.headersSent && !req.destroyed) say(500, { error: e.message }) }
+}
+async function part(u, id, source) {
+  u.busy = true; u.until = Date.now() + 3600e3
+  try {
+    const fh = await fsp.open(u.part, u.got ? 'r+' : 'w', 0o644)
+    try { let at = u.got; for await (const b of source) { if (at + b.length > u.size) throw new Error('More data than announced'); await fh.write(b, 0, b.length, at); at += b.length } u.got = at } finally { await fh.close() }
+    if (u.got < u.size) return { got: u.got }
+    const to = await freeName(path.join(u.dir, u.name)); await fsp.rename(u.part, to); uploads.delete(id); return { got: u.got, path: to }
+  } finally { u.busy = false }
+}
+setInterval(() => { for (const [k, u] of uploads) if (u.until < Date.now() && !u.busy) { uploads.delete(k); fsp.rm(u.part, { force: true }).catch(() => {}) } }, 600e3).unref()
+
+// Deleted files go to the desktop trash folder, so they can be put back.
+const TRASH = path.join(HOME, '.local/share/Trash')
+async function move(a, b) { try { await fsp.rename(a, b) } catch (e) { if (e.code !== 'EXDEV') throw e; await fsp.cp(a, b, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, errorOnExist: true, force: false }); await fsp.rm(a, { recursive: true }) } }
+const guard = p => { if (p === '/' || p === HOME || HOME.startsWith(p + '/')) throw new Error('This folder cannot be moved or deleted'); return p }
 
 export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, history, openElsewhere, pushList, probe }) {
   const need = id => { if (!UUID.test(id)) throw new Error('Open a chat first'); return id }
@@ -111,6 +143,72 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
       const id = randomUUID(); tickets.set(id, { path: path.resolve(p), dir: st.isDirectory(), until: Date.now() + 10 * 60e3 })
       return `dl/${id}/${encodeURIComponent(path.basename(p) + (st.isDirectory() ? '.zip' : ''))}`
     },
+    async upStart({ dir, name, size }) {
+      const d = checkDir(full(dir)); name = plain(name); size = Number(size); if (!Number.isSafeInteger(size) || size < 0) throw new Error('Bad size')
+      const s = await fsp.statfs(d); if (size > s.bavail * s.bsize - (200 << 20)) throw new Error('There is not enough free space')
+      if (!size) { const to = await freeName(path.join(d, name)); await fsp.writeFile(to, '', { flag: 'wx' }); return { path: to } }
+      const id = randomUUID(), part = path.join(d, `.${id.slice(0, 8)}.part`); await fsp.writeFile(part, '', { flag: 'wx' }); uploads.set(id, { dir: d, name, size, part, got: 0, until: Date.now() + 3600e3 }); return { id }
+    },
+    // The same through the page's own connection, for proxies that refuse the upload.
+    async upPart({ id, at, data }) { const u = uploads.get(id); if (!u) throw new Error('This upload has expired. Start it again'); if (u.busy || at !== u.got) return { got: u.got }; return part(u, id, [Buffer.from(String(data), 'base64')]) },
+    async upDir() { const d = path.join(STATE, 'uploads', randomUUID().slice(0, 8)); await fsp.mkdir(d, { recursive: true, mode: 0o700 }); return d },
+    async upStop({ id }) { const u = uploads.get(id); if (u) { uploads.delete(id); await fsp.rm(u.part, { force: true }) } },
+    // op: folder, file, rename, copy, move, trash, restore
+    async change({ op, dir, name, paths = [], back = [] }) {
+      const done = []
+      if (op === 'folder') { const p = path.join(checkDir(full(dir)), plain(name)); await fsp.mkdir(p).catch(e => { throw new Error(e.code === 'EEXIST' ? 'That name is already in use' : e.message) }); return [p] }
+      if (op === 'file') { const p = path.join(checkDir(full(dir)), plain(name)); await fsp.writeFile(p, '', { flag: 'wx' }).catch(e => { throw new Error(e.code === 'EEXIST' ? 'That name is already in use' : e.message) }); return [p] }
+      if (op === 'rename') { const a = guard(full(paths[0])), b = path.join(path.dirname(a), plain(name)); if (a === b) return [b]; if (await there(b)) throw new Error('That name is already in use'); await fsp.rename(a, b); return [b] }
+      if (op === 'restore') { for (const { from, to } of back.slice(0, 500)) { const a = full(from); if (!a.startsWith(path.join(TRASH, 'files') + '/')) throw new Error('Bad path'); await move(a, await freeName(full(to))); await fsp.rm(path.join(TRASH, 'info', path.basename(a) + '.trashinfo'), { force: true }); done.push(to) } return done }
+      const list = paths.slice(0, 500).map(full); if (!list.length) throw new Error('Nothing is selected')
+      if (op === 'trash') {
+        for (const d of ['files', 'info']) await fsp.mkdir(path.join(TRASH, d), { recursive: true, mode: 0o700 })
+        for (const p of list) { guard(p); if (p === TRASH || p.startsWith(TRASH + '/')) throw new Error('This is already in the trash'); const to = await freeName(path.join(TRASH, 'files', path.basename(p))); await fsp.writeFile(path.join(TRASH, 'info', path.basename(to) + '.trashinfo'), `[Trash Info]\nPath=${encodeURI(p)}\nDeletionDate=${new Date().toISOString().slice(0, 19)}\n`); await move(p, to); done.push({ from: to, to: p }) }
+        return done
+      }
+      if (op !== 'copy' && op !== 'move') throw new Error('Unknown action')
+      const to = checkDir(full(dir))
+      for (const p of list) {
+        if (to === p || to.startsWith(p + '/')) throw new Error('A folder cannot go into itself')
+        if (op === 'move') { guard(p); if (path.dirname(p) === to) continue; const q = await freeName(path.join(to, path.basename(p))); await move(p, q); done.push(q) }
+        else { const q = await freeName(path.join(to, path.basename(p))); await fsp.cp(p, q, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, errorOnExist: true, force: false }); done.push(q) }
+      }
+      return done
+    },
+
+    // ---------- terminals ----------
+    async terms() { return [...terms.values()].map(t => t.info()) },
+    async termOpen({ cwd, chat, mcp, cols, rows }) {
+      const sh = process.env.SHELL || '/bin/bash', bin = COMMON.pathToClaudeCodeExecutable, then = c => [sh, '-lc', `${c}; exec "$0" -l`, sh]
+      let dir = chat ? await cwdOf(need(chat)) : checkDir(cwd), cmd = [sh, '-l'], title = path.basename(dir) || '/'
+      if (chat) {
+        const have = [...terms.values()].find(t => t.chat === chat && t.busy); if (have) return have.info()
+        const l = lives.get(chat); if (l?.needed) throw new Error('Claude is working in this chat. Wait, or stop it first'); l?.close()
+        cmd = then(`'${bin}' --resume ${chat}`); title = 'Claude'
+      } else if (mcp) { if (/[\0\n]/.test(mcp)) throw new Error('Bad name'); cmd = then(`'${bin}' mcp login --no-browser '${String(mcp).replaceAll("'", "'\\''")}'`); title = 'Sign in' }
+      return new Term({ cwd: dir, title, cmd, env: cleanEnv(), cols: Math.min(500, cols | 0) || 80, rows: Math.min(200, rows | 0) || 24, chat }).info()
+    },
+    async termClose({ id }) { terms.get(id)?.close() },
+
+    // ---------- stats ----------
+    async stats() {
+      const u = await readUsage(CONFIG, path.join(STATE, 'usage.json')), top = Object.entries(u.chats).sort((a, b) => b[1].cost - a[1].cost), pick = new Set([...top.slice(0, 60), ...top.filter(([, c]) => c.today || c.hour)].map(x => x[0]))
+      return { ...u, chats: Object.fromEntries(top.filter(([k]) => pick.has(k))) }
+    },
+    async machine() { return machine(CONFIG) },
+
+    // ---------- connectors ----------
+    async mcpAdd({ cwd, name, kind, target, header, where }) {
+      name = String(name || '').trim(); target = String(target || '').trim(); if (!/^[\w-]{1,64}$/.test(name)) throw new Error('Use letters, numbers, - and _ in the name'); if (!target) throw new Error('Fill in the address or command')
+      const scope = ['user', 'project', 'local'].includes(where) ? where : 'user', a = ['mcp', 'add', '-s', scope]
+      if (kind === 'command') a.push(name, '--', ...target.match(/"[^"]*"|'[^']*'|\S+/g).map(x => x.replace(/^(["'])(.*)\1$/, '$2')))
+      else { let u; try { u = new URL(target) } catch {} if (!u || !/^https?:$/.test(u.protocol)) throw new Error('The address must start with https://'); a.push('-t', kind === 'sse' ? 'sse' : 'http', name, target); if (header) a.push('-H', String(header)) }
+      return new Promise((y, n) => execFile(COMMON.pathToClaudeCodeExecutable, a, { cwd: checkDir(cwd), env: cleanEnv(), timeout: 30e3 }, (e, out, err) => e ? n(new Error((err || out || e.message).trim().split('\n').pop().slice(0, 300))) : y(true)))
+    },
+    async mcpRemove({ cwd, name, where }) {
+      const a = ['mcp', 'remove', ...(['user', 'project', 'local'].includes(where) ? ['-s', where] : []), String(name)]
+      return new Promise((y, n) => execFile(COMMON.pathToClaudeCodeExecutable, a, { cwd: checkDir(cwd), env: cleanEnv(), timeout: 30e3 }, (e, out, err) => e ? n(new Error((err || out || e.message).trim().split('\n').pop().slice(0, 300))) : y(true)))
+    },
     async upload({ name, data }) {
       const buf = Buffer.from(String(data), 'base64'); if (buf.length > 25 << 20) throw new Error('Files can be up to 25 MB')
       const dir = path.join(STATE, 'uploads', randomUUID().slice(0, 8)); await fsp.mkdir(dir, { recursive: true, mode: 0o700 })
@@ -164,7 +262,7 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
           if (a.act === 'reconnect') await q.reconnectMcpServer(a.name); else await q.toggleMcpServer(a.name, a.act === 'on')
           s = await settle()
         }
-        return s.map(x => ({ name: x.name, status: x.status, scope: x.scope, error: x.error?.slice(0, 300), tools: x.tools?.map(t => t.name) || [] }))
+        return s.map(x => ({ name: x.name, status: x.status, scope: x.scope, about: x.config?.url ? new URL(x.config.url).host : x.config?.command || '', error: x.error?.slice(0, 300), tools: x.tools?.map(t => t.name) || [] }))
       })
     },
     async style(a) { return withQuery(a, async q => { if (a.set) await q.updateSettings('localSettings', { outputStyle: String(a.set) }); const i = await q.initializationResult(); return { now: a.set || i.output_style, all: i.available_output_styles } }) },

@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Installs Pocket for the user who runs it: copies it to ~/pocket, installs its packages, and starts it as a service.
-# Options (environment): POCKET_DIR (default ~/pocket), PORT (default 8123), SERVICE (default pocket).
+# Options (environment): POCKET_DIR (default ~/pocket), PORT (default 8123), SERVICE (default pocket), POCKET_HOSTS (names it is opened under).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 dir=${POCKET_DIR:-$HOME/pocket}; port=${PORT:-8123}; svc=${SERVICE:-pocket}; me=$(id -un)
+# The names Pocket may be opened under, besides 127.0.0.1. Found from code-server when this runs in its terminal.
+hosts=${POCKET_HOSTS:-$(printf %s "${VSCODE_PROXY_URI:-}" | sed -nE 's#^https?://([^/:]+).*#\1#p')}
 say() { printf '\n== %s\n' "$*"; }
 die() { printf '\nStopped: %s\n' "$*" >&2; exit 1; }
 
@@ -13,6 +15,7 @@ command -v node >/dev/null || die "Node.js is not installed (version 20 or newer
 command -v npm >/dev/null || die "npm is not installed."
 claude=$(command -v claude || true); [ -n "$claude" ] || [ ! -x "$HOME/.local/bin/claude" ] || claude=$HOME/.local/bin/claude
 [ -n "$claude" ] || die "Claude Code is not installed for $me. Install it, sign in once by running 'claude', then run this again."
+command -v python3 >/dev/null || echo "Note: Python 3 is not installed; the terminal in Pocket needs it."
 command -v systemctl >/dev/null || die "systemd is not available on this machine."
 sudo -n true 2>/dev/null || sudo true || die "sudo is needed to install the service."
 command -v zip >/dev/null || echo "Note: 'zip' is not installed; downloading folders from the file browser will not work until it is (sudo apt install zip)."
@@ -34,7 +37,7 @@ After=network.target
 [Service]
 User=$me
 WorkingDirectory=$dir
-Environment=HOME=$HOME PORT=$port CLAUDE_BIN=$claude PATH=$(dirname "$claude"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=HOME=$HOME PORT=$port CLAUDE_BIN=$claude${hosts:+ POCKET_HOSTS=$hosts} PATH=$(dirname "$claude"):/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStart=$(command -v node) server.mjs
 ExecReload=/bin/kill -USR2 \$MAINPID
 Restart=always

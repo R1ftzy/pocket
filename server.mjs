@@ -1,6 +1,7 @@
 // Pocket: a phone-sized front end for the Claude Code on this box.
 // Listens on loopback only. The public way in is code-server's /proxy/<port>/, behind the normal sign-in.
 import http from 'node:http'
+import zlib from 'node:zlib'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -9,7 +10,8 @@ import { randomUUID, createHash } from 'node:crypto'
 import { WebSocketServer } from 'ws'
 import * as push from './push.mjs'
 import { serveFont } from './gfont.mjs'
-import { makeRpc, download, saved, save } from './extras.mjs'
+import { makeRpc, download, saved, save, receive } from './extras.mjs'
+import { terms } from './term.mjs'
 import { query, listSessions, getSessionInfo, getSessionMessages, renameSession } from '@anthropic-ai/claude-agent-sdk'
 
 const PORT = Number(process.env.PORT || 8123)
@@ -31,6 +33,12 @@ const FILES = {
   '/app.js': [path.join(HERE, 'public/app.js'), 'text/javascript; charset=utf-8'],
   '/app.css': [path.join(HERE, 'public/app.css'), 'text/css; charset=utf-8'],
   '/theme.js': [path.join(HERE, 'public/theme.js'), 'text/javascript; charset=utf-8'],
+  '/more.js': [path.join(HERE, 'public/more.js'), 'text/javascript; charset=utf-8'],
+  '/term.html': [path.join(HERE, 'public/term.html'), 'text/html; charset=utf-8'],
+  '/term.js': [path.join(HERE, 'public/term.js'), 'text/javascript; charset=utf-8'],
+  '/xterm.js': [nm('@xterm/xterm/lib/xterm.mjs'), 'text/javascript; charset=utf-8'],
+  '/xterm-fit.js': [nm('@xterm/addon-fit/lib/addon-fit.mjs'), 'text/javascript; charset=utf-8'],
+  '/xterm.css': [nm('@xterm/xterm/css/xterm.css'), 'text/css; charset=utf-8'],
   '/katex.js': [nm('katex/dist/katex.mjs'), 'text/javascript; charset=utf-8'],
   '/hljs.js': [nm('@highlightjs/cdn-assets/es/highlight.min.js'), 'text/javascript; charset=utf-8'],
   '/sw.js': [path.join(HERE, 'public/sw.js'), 'text/javascript; charset=utf-8'],
@@ -42,19 +50,36 @@ const FILES = {
 // img-src has no remote hosts: text Claude repeats from a web page must not be able to call out.
 // Opened without the closing slash (.../proxy/8123), the page's relative addresses point one folder too high and it shows unstyled. This one inline script adds the slash.
 const SLASH = "if(!location.pathname.endsWith('/'))location.replace(location.pathname+'/'+location.search+location.hash)"
-const CSP = `default-src 'none'; script-src 'self' 'sha256-${createHash('sha256').update(SLASH).digest('base64')}'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`
+const CSP = `default-src 'none'; script-src 'self' 'sha256-${createHash('sha256').update(SLASH).digest('base64')}'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`
+// The terminal draws with styles it makes itself, so only its own page (a frame) may use them.
+const TERM_CSP = CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")
 // Each release gets its own script addresses, so an old cached script can never run with a new page.
-const VERSION = ['index.html', 'app.js', 'app.css', 'theme.js'].reduce((h, f) => h.update(fs.readFileSync(path.join(HERE, 'public', f))), createHash('sha256')).digest('hex').slice(0, 12)
+// Worked out again whenever one of the files changes, so an update of the page needs no restart.
+const PARTS = ['index.html', 'app.js', 'more.js', 'app.css', 'theme.js', 'term.html', 'term.js'].map(f => path.join(HERE, 'public', f)); let verAt = '', ver = ''
+const version = () => { try { const at = PARTS.map(f => fs.statSync(f).mtimeMs).join(); if (at !== verAt) { ver = PARTS.reduce((h, f) => h.update(fs.readFileSync(f)), createHash('sha256').update(fs.readFileSync(import.meta.filename))).digest('hex').slice(0, 12); verAt = at } } catch {} return ver }
+// Text goes out packed, once per version of a file. A browser that still has that version gets a short "unchanged".
+const packed = new Map()
+function reply(req, res, body, head) {
+  const raw = Buffer.from(body), tag = `"${createHash('sha256').update(raw).digest('hex').slice(0, 20)}"`; head.etag = tag; head.vary = 'accept-encoding'
+  if (req.headers['if-none-match']?.includes(tag.slice(1, -1))) { res.writeHead(304, head).end(); return }
+  if (raw.length < 1400 || !/^(text|application)\//.test(head['content-type']) || !/\bgzip\b/.test(req.headers['accept-encoding'] || '')) { res.writeHead(200, head).end(raw); return }
+  const send = z => { res.writeHead(200, { ...head, 'content-encoding': 'gzip' }).end(z) }, had = packed.get(tag); if (had) return send(had)
+  zlib.gzip(raw, { level: 8 }, (e, z) => { if (e) { res.writeHead(200, head).end(raw); return } if (packed.size > 60) packed.clear(); packed.set(tag, z); send(z) })
+}
 const server = http.createServer((req, res) => {
   if (req.method === 'GET' && (req.url.startsWith('/gfont.css?') || req.url.startsWith('/gfont/'))) return void serveFont(req, res)
   if (req.method === 'GET' && req.url.startsWith('/dl/')) return void download(req, res).catch(e => { console.warn('download failed', e.message); res.destroy() })
+  if (req.method === 'PUT' && req.url.startsWith('/up/')) return void receive(req, res).catch(e => { console.warn('upload failed', e.message); if (!res.headersSent) res.writeHead(500); res.end(e.message) })
   const f = req.method === 'GET' && FILES[req.url.split('?')[0]]
   if (!f) { res.writeHead(404).end('not found'); return }
   fs.readFile(f[0], (e, body) => {
     if (e) { res.writeHead(500).end(); return }
-    const page = f[0].endsWith('index.html'); if (page) body = String(body).replace('/*slash*/', SLASH).replace(/(src|href)="(app\.js|app\.css|theme\.js)"/g, `$1="$2?v=${VERSION}"`)
-    res.writeHead(200, { 'content-type': f[1], 'cache-control': page ? 'no-store' : f[1] === 'font/woff2' ? 'private, max-age=2592000' : 'no-cache', 'content-security-policy': CSP, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' })
-    res.end(body)
+    // Every script of a release is asked for under the release's own address, so no cache on the way can mix two releases.
+    if (/public\/(app|more|term)\.js$/.test(f[0])) body = String(body).replace(/'(\.\/)?(more\.js|term\.html)'/g, `'$1$2?v=${version()}'`)
+    const page = f[0].endsWith('.html'); if (page) body = String(body).replace('/*slash*/', SLASH).replace(/(src|href)="(app\.js|app\.css|theme\.js|term\.js)"/g, `$1="$2?v=${version()}"`)
+    // An address with this release's number never changes what it means, so it can be kept.
+    const mine = !page && new URL(req.url, 'http://x').searchParams.get('v') === version()
+    reply(req, res, body, { 'content-type': f[1], 'cache-control': page ? 'no-store' : f[1] === 'font/woff2' ? 'private, max-age=2592000' : mine ? 'private, max-age=2592000, immutable' : 'private, no-cache', 'content-security-policy': f[0].endsWith('term.html') ? TERM_CSP : CSP, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' })
   })
 })
 
@@ -296,7 +321,10 @@ class Live {
     }
   }
   get needed() { return this.busy || this.tasks > 0 || this.running > 0 || this.asks.size > 0 || this.inbox.length > 0 || this.crons > 0 || Date.now() < this.keepUntil }
-  emit(m) { for (const c of clients) if (c.watch === this.id) c.tx({ ...m, id: this.id }) }
+  emit(m) { this.flush(); for (const c of clients) if (c.watch === this.id) c.tx({ ...m, id: this.id }) }
+  // Words are sent in small groups, not one message each, and not at all to a phone whose screen is off: it gets the whole text on return.
+  say(d) { this.words = (this.words || '') + d; this.wt ||= setTimeout(() => this.flush(), 70) }
+  flush() { clearTimeout(this.wt); this.wt = 0; const d = this.words; this.words = ''; if (d) for (const c of clients) if (c.watch === this.id) c.visible === false ? c.behind = true : c.tx({ t: 'delta', d, id: this.id }) }
   add(items) { if (items.length) { this.items.push(...items); this.emit({ t: 'items', items }) } }
   state() { return { busy: this.busy, mode: this.mode, model: this.model, effort: this.effort, fast: this.fast, think: this.think, percent: this.percent, fastState: this.fastState, suggestion: this.suggestion, tasks: this.tasks, live: !this.closed } }
   setBusy(b) { this.busy = b; this.touched = Date.now(); this.emit({ t: 'state', ...this.state() }); pushList() }
@@ -345,7 +373,7 @@ class Live {
             this.emit({ t: 'partial', partial: this.partial })
           } else if (e.type === 'content_block_delta' && this.partial) {
             const d = e.delta.text ?? e.delta.thinking
-            if (d) { this.partial.text += d; this.emit({ t: 'delta', d }) }
+            if (d) { this.partial.text += d; this.say(d) }
           }
         } else if (m.type === 'assistant' || m.type === 'user') {
           if (m.isReplay) continue
@@ -420,7 +448,7 @@ async function sessionList() {
 let listTimer
 function pushList() {
   clearTimeout(listTimer)
-  listTimer = setTimeout(async () => { const list = await sessionList().catch(() => null); if (list) for (const c of clients) c.tx({ t: 'list', list }) }, 250)
+  listTimer = setTimeout(async () => { const list = await sessionList().catch(() => null); if (list) for (const c of clients) c.visible === false ? c.oldList = true : c.tx({ t: 'list', list }) }, 250)
 }
 
 async function snapshot(c, id, limit = 150) {
@@ -431,6 +459,7 @@ async function snapshot(c, id, limit = 150) {
   const o = openElsewhere().get(id), end = l ? null : tail(id)
   if (c.watch !== id) return
   c.limit = limit
+  l?.flush()
   c.tx({ t: 'open', id, cwd: l?.cwd || info?.cwd, items: items.slice(-limit), more: Math.max(0, items.length - limit), partial: l?.partial || null,
     asks: l ? [...l.asks.values()].map(a => a.ask) : [], commands: l?.commands || [], where: o?.where, jobs: l ? l.jobList() : diskJobs(id, !!o),
     state: l ? l.state() : { busy: !!o?.busy, live: false, queued: o?.busy ? end.queued : 0, last: { model: end.model, effort: end.effort, at: end.at } } })
@@ -449,8 +478,12 @@ const api = {
     try { c.tx({ t: 're', r: m.r, data: await rpc[m.do](m.a || {}) ?? null }) } catch (e) { c.tx({ t: 're', r: m.r, error: e.message }) }
   },
   async oops(c, m) { console.warn('page error:', String(m.text).slice(0, 600)) },
-  async list(c) { c.tx({ t: 'version', v: VERSION }); c.tx({ t: 'list', list: await sessionList() }); if (models) c.tx({ t: 'models', models }); c.tx({ t: 'vscode', vscode, at: vscodeAt }); c.tx({ t: 'key', key: push.publicKey }) },
-  async vis(c, m) { c.visible = !!m.on },
+  async list(c) { c.tx({ t: 'version', v: version() }); c.tx({ t: 'list', list: await sessionList() }); if (models) c.tx({ t: 'models', models }); c.tx({ t: 'vscode', vscode, at: vscodeAt }); c.tx({ t: 'key', key: push.publicKey }) },
+  async vis(c, m) {
+    c.visible = !!m.on; if (!c.visible) return
+    if (c.behind) { c.behind = false; const l = lives.get(c.watch); if (l) { l.flush(); c.tx({ t: 'partial', id: l.id, partial: l.partial || null }) } }
+    if (c.oldList) { c.oldList = false; c.tx({ t: 'list', list: await sessionList() }) }
+  },
   async subscribe(c, m) { push.subscribe(m.sub, m.prefs); if (m.test) await push.test(m.sub.endpoint); c.tx({ t: 'subscribed', test: !!m.test }) },
   async unsubscribe(c, m) { push.unsubscribe(String(m.endpoint)) },
   async open(c, m) { if (!UUID.test(m.id)) throw new Error('Bad chat id'); c.watch = m.id; c.stamp = null; c.jobs = null; if (saved.unread[m.id]) { delete saved.unread[m.id]; save(); pushList() } await snapshot(c, m.id, Math.min(m.limit || 150, 5000)) },
@@ -489,16 +522,26 @@ const api = {
   async rename(c, m) { const t = String(m.title || '').trim().slice(0, 120); if (t && UUID.test(m.id)) { await renameSession(m.id, t); pushList() } },
 }
 
-// Only a page served from this same host may connect; otherwise any site open in the browser could drive the box.
+// Only Pocket's own page may connect; otherwise any site open in a browser could drive the box. A browser on this machine can be led
+// to 127.0.0.1 under a made-up name, so the name must also be one we know: this machine, code-server's address, or POCKET_HOSTS.
+const HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', ...String(process.env.POCKET_HOSTS || '').split(/[\s,]+/).filter(Boolean).map(h => h.toLowerCase())])
+let toldHosts = false
 function sameOrigin(req) {
   try {
     const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase()
-    return !!host && new URL(req.headers.origin).host.toLowerCase() === host
+    const from = new URL(req.headers.origin)
+    if (!host || from.host.toLowerCase() !== host) return false
+    if (HOSTS.has(from.hostname.toLowerCase()) || HOSTS.has(host)) return true
+    if (process.env.POCKET_HOSTS) { console.warn('refused host', host, '(add it to POCKET_HOSTS)'); return false }
+    if (!toldHosts) { toldHosts = true; console.warn(`Set POCKET_HOSTS=${from.hostname} in the service, so that no other name can be used to reach Pocket.`) }
+    return true
   } catch { return false }
 }
-const wss = new WebSocketServer({ noServer: true, maxPayload: 40 << 20 })
+const wss = new WebSocketServer({ noServer: true, maxPayload: 40 << 20, perMessageDeflate: { threshold: 2048, serverNoContextTakeover: true, clientNoContextTakeover: true, concurrencyLimit: 4, zlibDeflateOptions: { level: 4 } } })
 server.on('upgrade', (req, sock, head) => {
   if (!sameOrigin(req)) { console.warn('refused websocket from origin', req.headers.origin); sock.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return }
+  const tty = req.url.match(/^\/tty\/([\w-]+)/)
+  if (tty) { const t = terms.get(tty[1]); return wss.handleUpgrade(req, sock, head, ws => { if (!t) { ws.send(JSON.stringify({ over: 'This terminal has ended' })); return ws.close() } ws.alive = true; ws.on('pong', () => { ws.alive = true }); t.join(ws) }) }
   wss.handleUpgrade(req, sock, head, ws => {
     const c = { ws, watch: null, alive: true, tx: m => ws.readyState === 1 && ws.send(JSON.stringify(m)) }
     clients.add(c)
@@ -514,7 +557,8 @@ server.on('upgrade', (req, sock, head) => {
     })
   })
 })
-setInterval(() => { for (const c of clients) { if (!c.alive) c.ws.terminate(); c.alive = false; c.ws.ping?.() } }, 30e3).unref()
+// Every signal wakes the phone's radio, so one that is not looked at is asked only every ten minutes.
+let beats = 0; setInterval(() => { const rare = ++beats % 20 === 0; for (const c of clients) if (c.visible !== false || rare) { if (!c.alive) c.ws.terminate(); c.alive = false; c.ws.ping?.() } for (const t of terms.values()) for (const w of t.clients) if (!w.asleep || rare) { if (!w.alive) w.terminate(); w.alive = false; w.ping?.() } }, 30e3).unref()
 
 // Follow chats that run in VS Code: when the transcript or busy state changes, send it again.
 let following = false
@@ -527,7 +571,7 @@ setInterval(async () => {
   if (following) return
   following = true
   try {
-    const targets = [...clients].filter(c => c.watch && !lives.has(c.watch))
+    const targets = [...clients].filter(c => c.watch && c.visible !== false && !lives.has(c.watch))
     if (targets.length) {
       const other = openElsewhere()
       for (const c of targets) {
@@ -547,7 +591,7 @@ let draining = null
 process.on('SIGUSR2', () => {
   if (draining) return
   console.log('restart requested; waiting for running chats to finish')
-  const look = () => { if ([...lives.values()].some(l => l.needed)) return; clearInterval(draining); console.log('no chat is running; restarting'); process.kill(process.pid, 'SIGTERM') }
+  const look = () => { if ([...lives.values()].some(l => l.needed) || [...terms.values()].some(t => t.busy)) return; clearInterval(draining); console.log('no chat is running; restarting'); process.kill(process.pid, 'SIGTERM') }
   draining = setInterval(look, 1000); look()
 })
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { for (const l of [...lives.values()]) l.close(); setTimeout(() => process.exit(0), 300) })

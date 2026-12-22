@@ -15,9 +15,14 @@ files and chat history.
 - **The controls you expect:** models, thinking effort, permission modes, slash commands, photos and files,
   rewind, bookmarks, search and export.
 - **Tasks and agents:** watch progress, transcripts and command output, and stop them.
-- **A file browser** to look around, download files and change the working folder.
+- **A file browser:** upload, download, rename, cut, copy, paste, delete (to the trash, with undo), and change the working folder.
+- **A terminal** that keeps running when you close the page. Typing shows at once, even when the server is slow or far away.
+  Open several and swipe between them.
+- **Stats:** what your chats would cost at API prices, per day, chat and model, and what the machine is doing.
+- **Connectors:** see, add, sign in to and remove MCP servers.
 - **Notifications** when a chat finishes or needs you.
-- **Your look:** light, dark, OLED and a glass design, colour themes, fonts, backgrounds and sizes.
+- **Your look:** a modern design, a classic one and a glass one, light, dark and OLED, colour themes, fonts, backgrounds and sizes.
+- **Battery saver:** off, on, or automatic when the phone's battery is low.
 - **Installable** on a phone or laptop from the browser.
 
 ## Before you install
@@ -28,7 +33,7 @@ You need:
 - Node.js 20 or newer, and npm
 - Claude Code installed and signed in for your user (run `claude` once)
 - `sudo`, to install the service
-- `zip`, only to download whole folders from the file browser
+- Python 3, for the terminal, and `zip`, only to download whole folders
 - a safe way to reach the machine from your phone, such as code-server (see [Opening Pocket](#opening-pocket))
 
 ## Install
@@ -67,7 +72,8 @@ To add it to your phone, use the browser menu, **Add to Home screen**. Notificat
 the file browser can read and download any file your user can read.
 
 - Never expose the port to the internet or your network without a sign-in that only you pass.
-- The server refuses websocket connections from other sites.
+- The server refuses connections from other sites, and from names it does not know. The installer finds code-server's name;
+  otherwise set `POCKET_HOSTS=your.address` in the service (several with commas). Without it, Pocket accepts any name and says so in its log.
 - Bypass permissions is set for one chat at a time and is never the default.
 
 ## Updating
@@ -99,6 +105,8 @@ Pocket's own data (notification keys, unread marks, bookmarks, uploads, cached f
 | `extras.mjs` | Files, rewind, usage, MCP, rules, memory, search |
 | `push.mjs`, `public/sw.js` | Notifications |
 | `gfont.mjs` | Fetches Google fonts on the server, so the page loads nothing from other sites |
+| `term.mjs`, `ptyrun.py`, `public/term.*` | The terminal |
+| `stats.mjs` | Costs, from Claude Code's transcripts and the prices in this file; machine readings |
 | `public/` | The page. Plain JavaScript and CSS, no build step |
 
 Service commands: `sudo systemctl status pocket`, `journalctl -u pocket`.
@@ -111,9 +119,11 @@ After a change, run `sudo systemctl reload pocket`. An open page reloads itself 
 - A chat with nothing running or scheduled is unloaded after 30 minutes. Your next message resumes it.
 - Each loaded chat is a Claude Code process and uses roughly 300 MB of memory.
 - Settings are saved in each browser.
+- Frame rate: a page cannot set the screen's rate. "High" keeps the page drawing while you use it, so a screen with a changing rate
+  stays fast (it uses more battery). "60 Hz" draws animations 60 times a second; scrolling still follows the screen.
 - With "Match VS Code" on, new chats use the model and effort in `~/.claude/settings.json`.
 - For chats open in VS Code, Pocket lists their agents but not their background commands, and cannot stop them.
-- Not covered: plugins, MCP sign-in, sandbox and Chrome settings, voice, cloud sessions and diagrams.
+- Not covered: plugins, sandbox and Chrome settings, voice, cloud sessions and diagrams.
 
 Pocket is a personal project and is not made or endorsed by Anthropic. Claude, Claude Code and the Clawd mascot
 belong to Anthropic.

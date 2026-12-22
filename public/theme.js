@@ -49,11 +49,11 @@
 
   // Every colour of the page, for a colour theme. own: with the colours the user picked.
   function palette(key, own = true) {
-    const glass = get('style', 'claude') === 'r1ytm', t = get('theme', 'auto'), dark = glass || (t === 'auto' ? sys.matches : t === 'dark'), oled = dark && get('oled', false)
+    const glass = get('style', 'app') === 'r1ytm', app = !glass && get('style', 'app') !== 'claude', t = get('theme', 'auto'), dark = glass || (t === 'auto' ? sys.matches : t === 'dark'), oled = dark && get('oled', false)
     key = key || get('colour', null) || (glass ? 'coral' : 'clay')
     const [name, light, bright, tint0, base0, glow0] = COLOURS[key] || COLOURS.clay, c = own ? get('colors', {}) : {}
     const accent = ok(c.accent) ? c.accent : dark ? bright : light, tint = ok(c.tint) ? c.tint : tint0
-    const p = { key, name, glass, dark, oled, accent, on: lum(accent) > .19 ? '#141013' : '#fff', custom: c }
+    const p = { key, name, glass, app, dark, oled, accent, on: lum(accent) > .19 ? '#141013' : '#fff', custom: c }
     p.text = ok(c.text) ? c.text : glass ? '#f5f5f7' : dark ? '#f3f1ea' : '#1f1e1c'
     if (glass) {
       p.base = oled ? '#000000' : ok(c.base) ? c.base : base0; p.glow = oled ? [] : glow0; p.tint = ok(c.tint) ? c.tint : '#282828'
@@ -62,6 +62,7 @@
       const S = oled ? { bg: '#000000', side: '#000000', card: '#0f0f0e', user: '#1b1b19', line: '#2e2d2a' }
         : tint ? (dark ? { bg: mix(tint, 9, '#1f1f21'), side: mix(tint, 8, '#18181a'), card: mix(tint, 10, '#2a2a2d'), user: mix(tint, 9, '#121214'), line: mix(tint, 16, '#434348') }
           : { bg: mix(tint, 4, '#fcfcfc'), side: mix(tint, 8, '#f6f6f6'), card: mix(tint, 1, '#fff'), user: mix(tint, 13, '#efefef'), line: mix(tint, 16, '#dcdcdc') })
+        : app ? (dark ? { bg: '#1a1a19', side: '#121211', card: '#272725', user: '#2b3644', line: '#363633' } : { bg: '#ffffff', side: '#f3f3f1', card: '#ffffff', user: '#e6eff9', line: '#e6e6e2' })
         : dark ? { bg: '#262624', side: '#1f1e1d', card: '#30302e', user: '#171716', line: '#45443f' } : { bg: '#faf9f5', side: '#f2f0e8', card: '#ffffff', user: '#ece9de', line: '#dedbd0' }
       Object.assign(p, S); if (ok(c.base) && !oled) p.bg = c.base; p.tint = tint || (dark ? '#30302e' : '#ffffff'); p.base = p.bg; p.glow = []
     }
@@ -72,7 +73,7 @@
   const status = { ui: '', read: '', code: '' }, links = {}, faces = {}
   const tell = () => dispatchEvent(new Event('pocket-look'))
   const installed = n => { const c = document.createElement('canvas').getContext('2d'), t = 'mmmmmmmmmlli1WQ@#&'; return ['monospace', 'serif', 'sans-serif'].some(b => { c.font = `72px ${b}`; const w = c.measureText(t).width; c.font = `72px "${n}", ${b}`; return c.measureText(t).width !== w }) }
-  const fontDefaults = glass => ({ ui: glass ? 'Inter,' + UI : UI, read: glass ? 'Inter,' + UI : SERIF, code: MONO })
+  const fontDefaults = sans => ({ ui: sans ? 'Inter,' + UI : UI, read: sans ? 'Inter,' + UI : SERIF, code: MONO })
   function family(slot, f, def) {
     const name = String(f?.name || '').replace(/["\\]/g, '').trim()
     if (links[slot] && (f?.kind !== 'google' || links[slot].dataset.name !== name)) { links[slot].remove(); delete links[slot] }
@@ -112,7 +113,8 @@
     if (!document.body) return addEventListener('DOMContentLoaded', () => applyBg(palette()), { once: true })
     if (!layer) { layer = document.createElement('div'); layer.id = 'bg'; pic = document.createElement('i'); dim = document.createElement('i'); dim.className = 'dim'; layer.append(pic, dim); document.body.prepend(layer) }
     const b = { ...BG, ...get('bg', {}) }, run = ++imgRun
-    dim.style.opacity = b.kind === 'image' ? b.dim / 100 : 0
+    // Modern can be light or dark, so its veil is the page's own colour and never thinner than the text needs.
+    dim.style.opacity = p.app ? (b.kind === 'image' ? (p.dark ? .16 + b.dim / 100 * .7 : .4 + b.dim / 100 * .55) : p.dark ? .2 : .4) : b.kind === 'image' ? b.dim / 100 : 0; dim.style.background = p.app ? p.bg : ''
     pic.className = b.kind === 'image' ? 'img' : 'glow'
     pic.style.filter = b.kind === 'image' && b.blur ? `blur(${b.blur}px)` : ''
     pic.style.inset = b.kind === 'image' && b.blur ? `-${b.blur * 2}px` : ''
@@ -129,7 +131,7 @@
     put('bg', { ...BG, ...get('bg', {}), kind: 'image', name: file.name.slice(0, 60) }); applyTheme()
   }
 
-  const VARS = ['--acc', '--on', '--ink', '--dim', '--bg', '--side', '--card', '--user', '--line', '--base', '--gt', '--ga', '--gb', '--gs', '--gr', '--R', '--sans', '--serif', '--mono', '--tz', '--cz', '--cw', '--uz']
+  const VARS = ['--acc', '--on', '--ink', '--dim', '--bg', '--side', '--card', '--user', '--line', '--base', '--gt', '--ga', '--gb', '--gs', '--gr', '--R', '--sans', '--serif', '--mono', '--tz', '--cz', '--cw', '--uz', '--gl']
   window.applyTheme = () => {
     const r = document.documentElement, p = palette(), c = p.custom, v = { '--acc': p.accent, '--on': p.on }
     if (ok(c.text)) { v['--ink'] = c.text; v['--dim'] = mix(c.text, 66, p.dark ? '#000' : '#fff') }
@@ -137,28 +139,42 @@
       const g = { ...GLASS, ...get('glass', {}) }
       Object.assign(v, { '--base': p.base, '--gt': p.tint, '--ga': g.alpha + '%', '--gb': g.blur + 'px', '--gs': g.sat + '%', '--gr': g.rim + '%', '--R': g.radius + 'px' })
     } else for (const k of ['bg', 'side', 'card', 'user', 'line']) v['--' + k] = p[k]
-    const fs = get('fonts', {}), d = fontDefaults(p.glass)
+    const fs = get('fonts', {}), d = fontDefaults(p.glass || p.app)
     for (const [slot, css] of [['ui', '--sans'], ['read', '--serif'], ['code', '--mono']]) v[css] = family(slot, fs[slot], d[slot])
     // Sizes: replies and prompts, code, the whole interface, and how wide the chat column is.
     const pick = (k, table, d) => table[get(k, d)] ?? table[d], uz = pick('uiSize', SIZES.ui, 'm')
     v['--tz'] = pick('textSize', SIZES.text, 'm'); v['--cz'] = pick('codeSize', SIZES.code, 'm'); v['--cw'] = pick('chatWidth', SIZES.width, 'm'); v['--uz'] = uz
     r.style.zoom = uz === '1' ? '' : uz
+    // Glass in Modern: on by itself with a background of your own, otherwise your choice.
+    const frost = p.app && get('mglass', (get('bg', {}).kind || 'theme') !== 'theme'); if (frost) { const g = { ...GLASS, ...get('glass', {}) }; Object.assign(v, { '--ga': g.alpha + '%', '--gb': g.blur + 'px', '--gs': g.sat + '%', '--gr': g.rim + '%' })
+      // The glass is lighter than a black page, or there would be nothing to see; everything on it is a thin wash of the text colour.
+      const ink = p.text, wash = n => `color-mix(in srgb,${ink} ${n}%,transparent)`; Object.assign(v, { '--gl': ok(p.custom.tint) ? p.custom.tint : p.dark ? (p.oled ? '#3c3d46' : '#484a54') : '#ffffff', '--side': wash(p.dark ? 8 : 6), '--card': wash(p.dark ? 7 : 5), '--line': wash(p.dark ? 13 : 12), '--user': `color-mix(in srgb,${p.user} 58%,transparent)` }) }
     for (const k of VARS) r.style.removeProperty(k)
     for (const k in v) r.style.setProperty(k, v[k])
-    r.dataset.theme = p.oled ? 'oled' : p.dark ? 'dark' : 'light'; r.dataset.style = p.glass ? 'r1ytm' : 'claude'
-    r.classList.toggle('focus', get('focus', false)); r.classList.toggle('still', still()); r.classList.toggle('centre', get('centre', false)); r.classList.toggle('slim', get('slim', false)); r.dataset.sbar = ['shadow', 'glass', 'clear'].includes(get('sbar', 'shadow')) ? get('sbar', 'shadow') : 'shadow'; r.classList.toggle('nopin', get('pinPrompt', true) === false)
+    r.dataset.theme = p.oled ? 'oled' : p.dark ? 'dark' : 'light'; r.dataset.style = p.glass ? 'r1ytm' : p.app ? 'app' : 'claude'
+    r.classList.toggle('focus', get('focus', false)); r.classList.toggle('still', still()); r.classList.toggle('centre', get('centre', false)); r.classList.toggle('slim', get('slim', false)); r.dataset.sbar = ['shadow', 'glass', 'clear'].includes(get('sbar', 'shadow')) ? get('sbar', 'shadow') : 'shadow'; r.classList.toggle('mob', p.glass || p.app); r.classList.toggle('noshade', get('shade', true) === false); r.classList.toggle('notabs', get('tabBar', true) === false); r.classList.toggle('nopin', get('pinPrompt', true) === false)
     // Android colours its status bar (tab or installed app) with this colour; it cannot be see-through, so Shadow makes it a darker band.
     const bar = p.oled ? '#000000' : ok(p.base) ? p.base : p.dark ? '#262624' : '#faf9f5', dark = (h, f) => '#' + [1, 3, 5].map(k => Math.round(parseInt(h.slice(k, k + 2), 16) * f).toString(16).padStart(2, '0')).join('')
     document.querySelector('meta[name=theme-color]').content = r.dataset.sbar === 'shadow' && /^#[0-9a-f]{6}$/i.test(bar) ? dark(bar, .62) : bar
-    if (p.glass) applyBg(p)
+    const pic = p.app && (get('bg', {}).kind || 'theme') !== 'theme'; if (pic) r.dataset.pic = ''; else delete r.dataset.pic
+    if (frost) r.dataset.glass = ''; else delete r.dataset.glass
+    if (p.glass || pic) applyBg(p)
     tell()
   }
   window.still = () => { const m = get('motion', 'auto'); return m === 'off' || m === 'auto' && less.matches }
   window.LOOK = { SIZES, COLOURS, GLASS, BG, GOOGLE, GOOGLE_CODE, status, palette, setFont, setImage, idb }
   sys.addEventListener('change', window.applyTheme); less.addEventListener('change', window.applyTheme); window.applyTheme()
 })()
+// The page stays out of sight until it is complete, but never longer than this.
+document.documentElement.classList.add('booting')
+window.showPage = () => { const c = document.documentElement.classList; if (!c.contains('booting')) return; c.remove('booting'); c.add('booted'); setTimeout(() => c.remove('booted'), 700) }
+setTimeout(() => showPage(), 1600)
 // If the main script cannot start, say so instead of leaving buttons that do nothing.
 addEventListener('error', e => {
+  showPage()
   if (window.pocketStarted) return
+  // Often an old copy of a script in a cache: fetch them all again, once.
+  let again; try { again = !sessionStorage.getItem('pocket.repair'); sessionStorage.setItem('pocket.repair', 1) } catch {}
+  if (again) return void Promise.all([...document.scripts].map(s => s.src).filter(Boolean).concat('app.css', 'more.js', 'term.html').map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload())
   const n = document.getElementById('net'); if (n) { n.hidden = false; n.textContent = 'Pocket could not start. Reload the page. ' + (e.message || '') }
 }, true)
