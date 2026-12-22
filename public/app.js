@@ -535,6 +535,9 @@ function preview(key) {
   const go = el('i', { className: 'go' }); go.style.background = p.accent; bar.append(go)
   return v
 }
+// The three designs. The same choice shows in Themes and in Layout.
+const designLine = () => line('Design', { claude: 'Claude’s own look: warm, solid panels', r1ytm: 'Dark frosted glass over a soft glow', gpt: 'Like the ChatGPT app: neutral greys, pill shapes' }[store.get('style', 'claude')] || '',
+  segment('Design', [['claude', 'Claude'], ['r1ytm', 'Glass'], ['gpt', 'ChatGPT']], () => store.get('style', 'claude'), v => { store.set('colour', null); look('style', v, true) }))
 function themesPage() {
   const glass = isGlass(), cur = LOOK.palette().key, tiles = el('div', { className: 'tiles' })
   for (const [k, [n]] of Object.entries(LOOK.COLOURS)) {
@@ -548,8 +551,8 @@ function themesPage() {
     inp.oninput = () => { store.set('colors', { ...store.get('colors', {}), [k]: inp.value }); applyTheme(); undo.style.visibility = '' }
     return line(n, d, el('div', { className: 'cols' }, undo, inp))
   }
-  return [card(line('Design', glass ? 'Dark glass, as in r1ytm' : 'Claude’s own look', segment('Design', [['claude', 'Claude'], ['r1ytm', 'r1ytm']], () => store.get('style', 'claude'), v => { store.set('colour', null); look('style', v, true) })),
-      glass ? null : line('Brightness', '', segment('Brightness', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], () => store.get('theme', 'auto'), v => look('theme', v, true))),
+  return [card(designLine(),
+      glass || store.get('style', 'claude') === 'gpt' ? null : line('Brightness', '', segment('Brightness', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], () => store.get('theme', 'auto'), v => look('theme', v, true))),
       flip('Pure black', 'For OLED screens. Used whenever the page is dark', () => store.get('oled', false), v => look('oled', v, true))),
     h3('Colour themes'), card(tiles),
     h3('Your colours'), card(colour('accent', 'Accent', 'Buttons, links and the effort bar'), colour('text', 'Text', ''), colour('tint', glass ? 'Glass tint' : 'Surfaces', glass ? 'The colour of the glass' : 'Mixed into the panels'), colour('base', 'Page', glass ? 'Under the glows. Background settings can replace it' : ''))]
@@ -610,7 +613,7 @@ function bgPage() {
 }
 function layoutPage() {
   const set = (k, v) => { store.set(k, v); applyTheme() }
-  return [h3('Files'), card(line('Position', '', segment('Where files open', [['left', 'Left'], ['right', 'Right'], ['popup', 'Popup']], filesPos, v => { const was = filesOn; if (was) showFiles(false); store.set('filesPos', v); document.body.dataset.files = v; if (was && v !== 'popup') openFiles() })), flip('Hidden files', 'Names that start with a dot', () => store.get('hidden', false), v => { store.set('hidden', v); if (filesOn) filesSheet(filesAt) })),
+  return [card(designLine()), h3('Files'), card(line('Position', '', segment('Where files open', [['left', 'Left'], ['right', 'Right'], ['popup', 'Popup']], filesPos, v => { const was = filesOn; if (was) showFiles(false); store.set('filesPos', v); document.body.dataset.files = v; if (was && v !== 'popup') openFiles() })), flip('Hidden files', 'Names that start with a dot', () => store.get('hidden', false), v => { store.set('hidden', v); if (filesOn) filesSheet(filesAt) })),
     h3('Sizes'), card(
       line('Text', 'Replies and your prompts', segment('Text size', [['s', 'Small'], ['m', 'Normal'], ['l', 'Large'], ['x', 'Huge']], () => store.get('textSize', 'm'), v => set('textSize', v))),
       line('Code', 'Code blocks and commands', segment('Code size', [['s', 'Small'], ['m', 'Normal'], ['l', 'Large'], ['x', 'Huge']], () => store.get('codeSize', 'm'), v => set('codeSize', v))),
