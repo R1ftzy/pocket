@@ -105,7 +105,56 @@ function rawItems(m) {
   }
   return out
 }
-const history = async id => (await getSessionMessages(id)).flatMap(toItems)
+// A raw transcript line as getSessionMessages would give it, or null for lines the page never draws.
+const lineMsg = j => j.type === 'attachment'
+  ? (j.attachment?.type === 'queued_command' ? { type: 'user', uuid: j.uuid, timestamp: j.timestamp, isQueuedCommand: true, message: { content: j.attachment.prompt } } : null)
+  : j.type === 'user' || j.type === 'assistant' ? j : null
+// Can this line follow the chain read so far? Parallel tool results point a few lines back; anything else (a rewind, a compact) needs a full read.
+const follows = (j, last, recent) => j.parentUuid === last || (recent.includes(j.parentUuid) && Array.isArray(j.message?.content) && j.message.content.some(b => b.type === 'tool_result'))
+
+// A chat is read once with the SDK, then only its new lines: a long chat's transcript is hundreds of MB,
+// and reading it all again at every step of a chat open in VS Code cost hundreds of MB of memory and seconds of CPU.
+const hist = new Map()                                     // id -> { f, pos, last, recent, items, seen }, the 3 most recent chats
+function lines(f, pos, each) {                             // each complete line from pos; returns the new position, or -1 if each() stopped
+  const fd = fs.openSync(f, 'r')
+  try {
+    for (let size = 1 << 20; ;) {
+      const buf = Buffer.alloc(size), got = fs.readSync(fd, buf, 0, size, pos); if (!got) return pos
+      const end = buf.subarray(0, got).lastIndexOf(10) + 1
+      if (!end) { if (got < size) return pos; size *= 2; continue }      // a line longer than the buffer
+      let a = 0; for (let nl = buf.indexOf(10, a); nl !== -1 && nl < end; a = nl + 1, nl = buf.indexOf(10, a)) if (each(buf, a, nl) === false) return -1
+      pos += end; size = 1 << 20
+    }
+  } finally { fs.closeSync(fd) }
+}
+const CHAIN = Buffer.from('{"parentUuid"')                 // messages, tool results, attachments; not the bookkeeping lines
+const isChain = (buf, a, b) => b - a > CHAIN.length && buf.compare(CHAIN, 0, CHAIN.length, a, a + CHAIN.length) === 0
+const remember = (h, uuid) => { h.last = uuid; h.recent.push(uuid); if (h.recent.length > 50) h.recent.shift() }
+function grow(h) {
+  if (fs.statSync(h.f).size < h.pos) return false
+  const pos = lines(h.f, h.pos, (buf, a, b) => {
+    if (!isChain(buf, a, b)) return
+    const j = JSON.parse(buf.toString('utf8', a, b)); if (j.isSidechain) return
+    if (h.last && !follows(j, h.last, h.recent)) return false
+    remember(h, j.uuid)
+    const m = lineMsg(j); if (m && !h.seen.has(j.uuid)) h.items.push(...toItems(m))
+  })
+  if (pos < 0) return false
+  h.pos = pos; return true
+}
+async function history(id) {
+  const f = transcript(id); if (!f) return (await getSessionMessages(id)).flatMap(toItems)
+  let h = hist.get(id)
+  if (h?.f === f) try { if (grow(h)) { hist.delete(id); hist.set(id, h); return h.items } } catch {}
+  if (h) console.warn('history: full read of', id)        // a rewind or a compact
+  const size = fs.statSync(f).size
+  h = { f, pos: size, last: null, recent: [] }
+  lines(f, Math.max(0, size - (8 << 20)), (buf, a, b) => { if (isChain(buf, a, b)) try { const j = JSON.parse(buf.toString('utf8', a, b)); if (!j.isSidechain) remember(h, j.uuid) } catch {} })
+  h.items = (await getSessionMessages(id)).flatMap(toItems); h.seen = new Set(h.items.slice(-300).map(i => i.u))
+  try { grow(h) } catch {}                                  // lines written while the SDK read
+  hist.delete(id); hist.set(id, h); if (hist.size > 3) hist.delete(hist.keys().next().value)
+  return h.items
+}
 
 // ---------- sessions open in another program (VS Code, a terminal) ----------
 function openElsewhere() {
@@ -433,7 +482,19 @@ async function snapshot(c, id, limit = 150) {
   c.limit = limit
   c.tx({ t: 'open', id, cwd: l?.cwd || info?.cwd, items: items.slice(-limit), more: Math.max(0, items.length - limit), partial: l?.partial || null,
     asks: l ? [...l.asks.values()].map(a => a.ask) : [], commands: l?.commands || [], where: o?.where, jobs: l ? l.jobList() : diskJobs(id, !!o),
-    state: l ? l.state() : { busy: !!o?.busy, live: false, queued: o?.busy ? end.queued : 0, last: { model: end.model, effort: end.effort, at: end.at } } })
+    state: l ? l.state() : outside(o, end) })
+  c.sent = l ? null : { n: items.length, last: items.at(-1), where: o?.where }
+}
+const outside = (o, end) => ({ busy: !!o?.busy, live: false, queued: o?.busy ? end.queued : 0, last: { model: end.model, effort: end.effort, at: end.at } })
+// A chat open in VS Code grew: send only its new steps and its state, not the last 150 steps again.
+// A rewind, a summary or VS Code closing the chat changes the earlier steps: then everything goes again.
+async function follow(c, id) {
+  const items = await history(id), o = openElsewhere().get(id), s = c.sent
+  if (c.watch !== id) return
+  if (!s || items.length < s.n || o?.where !== s.where || JSON.stringify(items[s.n - 1]) !== JSON.stringify(s.last)) return snapshot(c, id, c.limit)
+  if (items.length > s.n) c.tx({ t: 'items', id, items: items.slice(s.n) })
+  c.tx({ t: 'state', id, ...outside(o, tail(id)) })
+  c.sent = { n: items.length, last: items.at(-1), where: o?.where }
 }
 
 function checkDir(p) {
@@ -533,7 +594,7 @@ setInterval(async () => {
       for (const c of targets) {
         const id = c.watch, info = await getSessionInfo(id)
         const stamp = `${info?.lastModified}:${info?.fileSize}:${other.get(id)?.busy}:${other.get(id)?.where}`
-        if (c.stamp && c.stamp !== stamp) await snapshot(c, id, c.limit)
+        if (c.stamp && c.stamp !== stamp) await follow(c, id)
         c.stamp = stamp
         const jobs = diskJobs(id, other.has(id)), js = JSON.stringify(jobs.map(j => [j.id, j.status]))
         if (c.jobs !== js) { c.jobs = js; c.tx({ t: 'jobs', id, jobs }) }

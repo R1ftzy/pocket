@@ -13,6 +13,15 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const run = (cmd, args, opts) => new Promise(r => execFile(cmd, args, { maxBuffer: 64 << 20, timeout: 20e3, ...opts }, (e, out) => r({ code: e ? e.code ?? 1 : 0, out: out || '' })))
 async function replaceFile(file, text) { const t = `${file}.${randomUUID().slice(0, 8)}.tmp`; await fsp.writeFile(t, text, { mode: (await fsp.stat(file).catch(() => null))?.mode ?? 0o600 }); await fsp.rename(t, file) }
 
+// Files attached from the phone are copies Claude reads in the turn they are sent: remove them after 7 days, checked daily.
+export async function cleanUploads(dir = path.join(STATE, 'uploads'), days = 7) {
+  for (const d of await fsp.readdir(dir).catch(() => [])) {
+    const p = path.join(dir, d), st = await fsp.stat(p).catch(() => null)
+    if (st && Date.now() - st.mtimeMs > days * 864e5) await fsp.rm(p, { recursive: true, force: true }).catch(() => {})
+  }
+}
+cleanUploads(); setInterval(cleanUploads, 864e5).unref()
+
 // ---------- small saved state: unread marks and bookmarks ----------
 const FILE = path.join(STATE, 'state.json')
 export const saved = { unread: {}, marks: {} }
