@@ -69,6 +69,7 @@ Pocket is a phone-sized front end for Claude Code on your own box. It uses the b
 There are three kinds of pictures:
 
 1. **Your photos**:
+   - Before you send, tap a photo in the message box to see it whole, with Remove. The × on its corner removes it at once.
    - They upload when you add them, and show in your message bubble.
    - They are served from `/img/<chat>/<message>/<n>`.
    - A message that Claude has not picked up yet is served from memory.
@@ -155,6 +156,7 @@ File browser:
 - A download uses a ticket that works for 10 minutes.
 - Folders are zipped while they are sent.
 - **Back**: Android's back gesture on a folder's or file's options, a picture or a delete question goes back to the tree (`subSheet` in `app.js`), not out of Files.
+- **Upload**: the ↑ button on a folder's row saves files from the phone into that folder, up to 25 MB each. A name that is taken gets " (1)", " (2)"; nothing is overwritten.
 - **Picture preview**: tap the name of a PNG, JPEG, GIF, WebP, AVIF, BMP or ICO file to see it. SVG files are only downloaded, because an SVG opened on its own can run script.
 - **Delete permanently**: in the "…" menu of a file or folder. A second tap confirms it. There is no bin. Pocket refuses `/`, top-level folders such as `/usr`, your home folder and any folder above it (`keepSafe` in `items.mjs`).
 
