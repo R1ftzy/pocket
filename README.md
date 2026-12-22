@@ -111,12 +111,11 @@ After a change, run `sudo systemctl reload pocket`. An open page reloads itself 
 - A chat with nothing running or scheduled is unloaded after 30 minutes. Your next message resumes it.
 - Each loaded chat is a Claude Code process and uses roughly 300 MB of memory.
 - Settings are saved in each browser.
-- Pocket reads a chat's transcript in full once, then only its new lines, and keeps at most 3 chats in memory.
-  `node bench/follow.mjs <transcript.jsonl>` measures what following a chat open in VS Code costs the server.
-- Files attached from the phone are deleted after 7 days.
 - With "Match VS Code" on, new chats use the model and effort in `~/.claude/settings.json`.
 - For chats open in VS Code, Pocket lists their agents but not their background commands, and cannot stop them.
 - Not covered: plugins, MCP sign-in, sandbox and Chrome settings, voice, cloud sessions and diagrams.
+
+More detail on layout, pictures, the keyboard, full screen, context, memory and tests: [docs/DETAILS.md](docs/DETAILS.md).
 
 Pocket is a personal project and is not made or endorsed by Anthropic. Claude, Claude Code and the Clawd mascot
 belong to Anthropic.

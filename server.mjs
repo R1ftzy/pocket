@@ -11,6 +11,7 @@ import * as push from './push.mjs'
 import { serveFont } from './gfont.mjs'
 import { makeRpc, download, saved, save } from './extras.mjs'
 import { query, listSessions, getSessionInfo, getSessionMessages, renameSession } from '@anthropic-ai/claude-agent-sdk'
+import { cut, slim, toItems, ctxUsed, picLinks, asText, lineMsg, follows } from './items.mjs'
 
 const PORT = Number(process.env.PORT || 8123)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -26,7 +27,7 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const nm = p => path.join(HERE, 'node_modules', p)
 const font = (f, n) => ({ [`/fonts/${n}.woff2`]: [nm(`@fontsource-variable/${f}/files/${f}-latin-wght-${n.endsWith('-i') ? 'italic' : 'normal'}.woff2`), 'font/woff2'] })
 const FILES = {
-  ...font('inter', 'inter'), ...font('inter', 'inter-i'), ...font('manrope', 'manrope'), ...font('space-grotesk', 'grotesk'), ...font('newsreader', 'news'), ...font('newsreader', 'news-i'), ...font('jetbrains-mono', 'jet'),
+  ...font('inter', 'inter'), ...font('inter', 'inter-i'), ...font('manrope', 'manrope'), ...font('space-grotesk', 'grotesk'), ...font('newsreader', 'news'), ...font('newsreader', 'news-i'), ...font('jetbrains-mono', 'jet'), ...font('cascadia-mono', 'cascadia'), ...font('cascadia-mono', 'cascadia-i'),
   '/': [path.join(HERE, 'public/index.html'), 'text/html; charset=utf-8'],
   '/app.js': [path.join(HERE, 'public/app.js'), 'text/javascript; charset=utf-8'],
   '/app.css': [path.join(HERE, 'public/app.css'), 'text/css; charset=utf-8'],
@@ -42,11 +43,15 @@ const FILES = {
 // img-src has no remote hosts: text Claude repeats from a web page must not be able to call out.
 // Opened without the closing slash (.../proxy/8123), the page's relative addresses point one folder too high and it shows unstyled. This one inline script adds the slash.
 const SLASH = "if(!location.pathname.endsWith('/'))location.replace(location.pathname+'/'+location.search+location.hash)"
-const CSP = `default-src 'none'; script-src 'self' 'sha256-${createHash('sha256').update(SLASH).digest('base64')}'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`
+const CSP = `default-src 'none'; script-src 'self' 'sha256-${createHash('sha256').update(SLASH).digest('base64')}'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`
 // Each release gets its own script addresses, so an old cached script can never run with a new page.
-const VERSION = ['index.html', 'app.js', 'app.css', 'theme.js'].reduce((h, f) => h.update(fs.readFileSync(path.join(HERE, 'public', f))), createHash('sha256')).digest('hex').slice(0, 12)
+const version = () => ['index.html', 'app.js', 'app.css', 'theme.js'].reduce((h, f) => h.update(fs.readFileSync(path.join(HERE, 'public', f))), createHash('sha256')).digest('hex').slice(0, 12)
+let VERSION = version(), versionTimer
+// A changed page file gets a new version at once, and open pages are told, so they reload (an installed app has no reload button).
+fs.watch(path.join(HERE, 'public'), () => { clearTimeout(versionTimer); versionTimer = setTimeout(() => { let v; try { v = version() } catch { return } if (v === VERSION) return; VERSION = v; for (const c of clients) c.tx({ t: 'version', v }) }, 500) })
 const server = http.createServer((req, res) => {
   if (req.method === 'GET' && (req.url.startsWith('/gfont.css?') || req.url.startsWith('/gfont/'))) return void serveFont(req, res)
+  if (req.method === 'GET' && req.url.startsWith('/img/')) return void image(req, res)
   if (req.method === 'GET' && req.url.startsWith('/dl/')) return void download(req, res).catch(e => { console.warn('download failed', e.message); res.destroy() })
   const f = req.method === 'GET' && FILES[req.url.split('?')[0]]
   if (!f) { res.writeHead(404).end('not found'); return }
@@ -58,64 +63,57 @@ const server = http.createServer((req, res) => {
   })
 })
 
-// ---------- transcript -> small display items ----------
-const cut = (s, n) => s.length > n ? s.slice(0, n) + `\n… ${s.length - n} more characters` : s
-const slim = (v, n = 6000) => typeof v === 'string' ? cut(v, n) : Array.isArray(v) ? v.slice(0, 60).map(x => slim(x, n))
-  : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, slim(x, n)])) : v
-const asText = c => typeof c === 'string' ? c : Array.isArray(c) ? c.map(b => b.type === 'text' ? b.text : `[${b.type}]`).join('\n') : ''
-
-function userText(t) {
-  const cmd = t.match(/<command-name>\s*(.*?)\s*<\/command-name>/s)
-  if (cmd) return { k: 'user', text: (cmd[1] + ' ' + (t.match(/<command-args>(.*?)<\/command-args>/s)?.[1] || '')).trim() }
-  const out = t.match(/^\s*<local-command-std(?:out|err)>(.*?)<\/local-command-std/s)
-  if (out) return out[1].trim() ? { k: 'note', text: cut(out[1].replace(/\x1b\[[0-9;]*m/g, '').trim(), 4000) } : null
-  if (/^\s*<task-notification>/.test(t)) return { k: 'note', text: t.match(/<summary>(.*?)<\/summary>/s)?.[1] || 'Background task update' }
-  if (/^\s*<local-command-caveat>/.test(t)) return null
-  t = t.replace(/<(system-reminder|ide_opened_file|ide_selection|ide_diagnostics)>.*?<\/\1>/gs, '').trim()
-  if (!t) return null
-  if (/^\[Request interrupted/.test(t)) return { k: 'note', text: 'Stopped' }
-  return { k: 'user', text: t }
-}
-
-const toItems = m => { const at = m.timestamp ? Date.parse(m.timestamp) : Date.now(); return rawItems(m).map(i => ({ ...i, u: m.uuid, at })) }
-function rawItems(m) {
-  if (m.parent_tool_use_id) return []            // a subagent's own steps stay inside its tool card
-  const c = m.message?.content
-  const blocks = typeof c === 'string' ? [{ type: 'text', text: c }] : c || []
-  const out = []
-  if (m.type === 'assistant') {
-    for (const b of blocks) {
-      if (b.type === 'text' && b.text.trim()) out.push({ k: 'text', text: b.text })
-      else if (b.type === 'thinking' && b.thinking?.trim()) out.push({ k: 'think', text: cut(b.thinking, 12000) })
-      else if (b.type === 'tool_use') out.push({ k: 'tool', id: b.id, name: b.name, input: slim(b.input) })
-    }
-  } else if (m.type === 'user') {
-    let images = 0, user = null
-    for (const b of blocks) {
-      if (b.type === 'tool_result') out.push({ k: 'result', id: b.tool_use_id, err: !!b.is_error, text: cut(asText(b.content), 6000), agent: asText(b.content).match(/\bagentId: ([\w-]+)/)?.[1] })
-      else if (b.type === 'image') images++
-      else if (b.type === 'text' && m.isCompactSummary) out.push({ k: 'note', text: 'Earlier messages were summarized' })
-      else if (b.type === 'text' && !m.isSynthetic) {
-        const u = userText(b.text)
-        if (u?.k === 'user' && user) user.text += '\n\n' + u.text
-        else if (u) { out.push(u); if (u.k === 'user') user = u }
+// ---------- pictures in chats: your photos and tools' screenshots ----------
+// Served as files the browser keeps for good (a message's pictures never change). Each transcript is indexed once,
+// then only its new lines are read: message id -> where its line is, so one picture costs one small read.
+const picIndex = new Map()
+function picLine(id, u) {
+  const f = transcript(id); if (!f) return null
+  let x = picIndex.get(id); if (!x || x.f !== f) picIndex.set(id, x = { f, pos: 0, at: new Map() })
+  const size = fs.statSync(f).size
+  if (size > x.pos) {
+    const fd = fs.openSync(f, 'r')
+    try {
+      const buf = Buffer.alloc(size - x.pos); fs.readSync(fd, buf, 0, buf.length, x.pos)
+      let start = 0
+      for (let nl = buf.indexOf(10); nl !== -1; start = nl + 1, nl = buf.indexOf(10, start)) {
+        const line = buf.subarray(start, nl)
+        if (line.includes('"type":"image"') || /\[Screenshot[^\]"]*\]\([^()\s"]+\.(?:png|jpe?g|gif|webp)\)/i.test(line.toString('latin1'))) {
+          // a message sent while Claude was working is saved as an attachment, known to the page by its source_uuid
+          const t = line.toString('latin1')
+          for (const m of [/"uuid":"([0-9a-f-]{36})"/.exec(t), /"source_uuid":"([0-9a-f-]{36})"/.exec(t)]) if (m && !x.at.has(m[1])) x.at.set(m[1], [x.pos + start, nl - start])
+        }
       }
-    }
-    if (images && !m.isSynthetic) { if (user) user.images = images; else if (!out.length) out.push({ k: 'user', text: '', images }) }
+      x.pos += start
+    } finally { fs.closeSync(fd) }
   }
-  return out
+  const at = x.at.get(u); if (!at) return null
+  const fd = fs.openSync(f, 'r'), b = Buffer.alloc(at[1])
+  try { fs.readSync(fd, b, 0, at[1], at[0]) } finally { fs.closeSync(fd) }
+  return JSON.parse(b.toString('utf8'))
 }
-// A raw transcript line as getSessionMessages would give it, or null for lines the page never draws.
-const lineMsg = j => j.type === 'attachment'
-  ? (j.attachment?.type === 'queued_command' ? { type: 'user', uuid: j.uuid, timestamp: j.timestamp, isQueuedCommand: true, message: { content: j.attachment.prompt } } : null)
-  : j.type === 'user' || j.type === 'assistant' ? j : null
-// Can this line follow the chain read so far? Parallel tool results point a few lines back; anything else (a rewind, a compact) needs a full read.
-const follows = (j, last, recent) => j.parentUuid === last || (recent.includes(j.parentUuid) && Array.isArray(j.message?.content) && j.message.content.some(b => b.type === 'tool_result'))
+const PIC = /^image\/(png|jpeg|gif|webp)$/
+function image(req, res) {
+  const [id, u, n, tool] = req.url.split('?')[0].split('/').slice(2)      // /img/<chat>/<message>/<n>[/<tool call>]
+  if (!UUID.test(id || '') || !UUID.test(u || '') || !/^\d{1,2}$/.test(n || '') || (tool && !/^[\w-]{1,100}$/.test(tool))) return void res.writeHead(400).end()
+  let pics = !tool && lives.get(id)?.pics?.get(u)                         // a message Claude has not picked up yet
+  if (!pics) {
+    let c, l; try { l = picLine(id, u); c = l?.message?.content ?? l?.attachment?.prompt } catch { c = null }
+    if (tool) c = Array.isArray(c) && c.find(b => b.type === 'tool_result' && b.tool_use_id === tool)?.content
+    pics = Array.isArray(c) ? c.filter(b => b.type === 'image' && b.source?.type === 'base64').map(b => ({ type: b.source.media_type, data: b.source.data })) : []
+    // Linked picture files (Playwright screenshots), read from the chat's folder; the path comes from the transcript, never the URL.
+    if (tool && l?.cwd) for (const f of picLinks(asText(c))) pics.push({ type: 'image/' + f.split('.').pop().toLowerCase().replace('jpg', 'jpeg'), file: path.resolve(l.cwd, f) })
+  }
+  const p = pics[+n]; if (!p || !PIC.test(p.type)) return void res.writeHead(404).end()
+  let body; try { body = p.file ? fs.readFileSync(p.file) : Buffer.from(p.data, 'base64') } catch { return void res.writeHead(404).end() }
+  res.writeHead(200, { 'content-type': p.type, 'cache-control': 'private, max-age=31536000, immutable', 'content-security-policy': CSP, 'x-content-type-options': 'nosniff' })
+  res.end(body)
+}
 
-// A chat is read once with the SDK, then only its new lines: a long chat's transcript is hundreds of MB,
-// and reading it all again at every step of a chat open in VS Code cost hundreds of MB of memory and seconds of CPU.
+// ---------- transcript -> small display items ----------
+// Chats open on a phone are read once with the SDK, then only their new lines: a long chat's transcript is hundreds of MB.
 const hist = new Map()                                     // id -> { f, pos, last, recent, items, seen }, the 3 most recent chats
-function lines(f, pos, each) {                             // each complete line from pos; returns the new position, or -1 if each() stopped
+function lines(f, pos, each) {                             // each complete line from pos; returns the new position
   const fd = fs.openSync(f, 'r')
   try {
     for (let size = 1 << 20; ;) {
@@ -127,16 +125,14 @@ function lines(f, pos, each) {                             // each complete line
     }
   } finally { fs.closeSync(fd) }
 }
-const CHAIN = Buffer.from('{"parentUuid"')                 // messages, tool results, attachments; not the bookkeeping lines
-const isChain = (buf, a, b) => b - a > CHAIN.length && buf.compare(CHAIN, 0, CHAIN.length, a, a + CHAIN.length) === 0
-const remember = (h, uuid) => { h.last = uuid; h.recent.push(uuid); if (h.recent.length > 50) h.recent.shift() }
+const CHAIN = Buffer.from('{"parentUuid"')
 function grow(h) {
   if (fs.statSync(h.f).size < h.pos) return false
   const pos = lines(h.f, h.pos, (buf, a, b) => {
-    if (!isChain(buf, a, b)) return
+    if (b - a < CHAIN.length || buf.compare(CHAIN, 0, CHAIN.length, a, a + CHAIN.length) !== 0) return
     const j = JSON.parse(buf.toString('utf8', a, b)); if (j.isSidechain) return
     if (h.last && !follows(j, h.last, h.recent)) return false
-    remember(h, j.uuid)
+    h.last = j.uuid; h.recent.push(j.uuid); if (h.recent.length > 50) h.recent.shift()
     const m = lineMsg(j); if (m && !h.seen.has(j.uuid)) h.items.push(...toItems(m))
   })
   if (pos < 0) return false
@@ -146,10 +142,10 @@ async function history(id) {
   const f = transcript(id); if (!f) return (await getSessionMessages(id)).flatMap(toItems)
   let h = hist.get(id)
   if (h?.f === f) try { if (grow(h)) { hist.delete(id); hist.set(id, h); return h.items } } catch {}
-  if (h) console.warn('history: full read of', id)        // a rewind or a compact
-  const size = fs.statSync(f).size
+  const size = fs.statSync(f).size, back = Math.max(0, size - (8 << 20))     // the chain's end, read from the last 8 MB
+  if (hist.has(id)) console.warn('history: full read of', id)   // a rewind or a compact
   h = { f, pos: size, last: null, recent: [] }
-  lines(f, Math.max(0, size - (8 << 20)), (buf, a, b) => { if (isChain(buf, a, b)) try { const j = JSON.parse(buf.toString('utf8', a, b)); if (!j.isSidechain) remember(h, j.uuid) } catch {} })
+  lines(f, back, (buf, a, b) => { if (buf.compare(CHAIN, 0, CHAIN.length, a, a + CHAIN.length) === 0) try { const j = JSON.parse(buf.toString('utf8', a, b)); if (!j.isSidechain) { h.last = j.uuid; h.recent.push(j.uuid); if (h.recent.length > 50) h.recent.shift() } } catch {} })
   h.items = (await getSessionMessages(id)).flatMap(toItems); h.seen = new Set(h.items.slice(-300).map(i => i.u))
   try { grow(h) } catch {}                                  // lines written while the SDK read
   hist.delete(id); hist.set(id, h); if (hist.size > 3) hist.delete(hist.keys().next().value)
@@ -193,7 +189,7 @@ function transcript(id) {
 }
 // Read the end of the transcript: the last model and effort, and prompts typed in VS Code that Claude has not picked up yet.
 function tail(id) {
-  const out = { queued: 0, model: '', effort: '', at: 0 }
+  const out = { queued: 0, model: '', effort: '', at: 0, used: 0 }
   try {
     const f = transcript(id); if (!f) return out
     const fd = fs.openSync(f, 'r'); let text
@@ -206,7 +202,7 @@ function tail(id) {
         if (m.operation === 'enqueue') q.push({ u: m.commandUuid, c: m.content })
         else if (m.operation === 'popAll') q = []
         else { const i = q.findIndex(x => m.commandUuid && x.u === m.commandUuid); q.splice(Math.max(i, 0), 1) }
-      } else if (m.type === 'assistant' && !m.isSidechain && m.message?.model && m.message.model !== '<synthetic>') { out.model = m.requestedModel || m.message.model; out.effort = EFFORTS.includes(m.effort) ? m.effort : ''; out.at = Date.parse(m.timestamp) || 0 }
+      } else if (m.type === 'assistant' && !m.isSidechain && m.message?.model && m.message.model !== '<synthetic>') { out.model = m.requestedModel || m.message.model; out.effort = EFFORTS.includes(m.effort) ? m.effort : ''; out.at = Date.parse(m.timestamp) || 0; out.used = ctxUsed(m.message.usage) || out.used }
     }
     out.queued = q.filter(x => !/^\s*<task-notification/.test(typeof x.c === 'string' ? x.c : '')).length
   } catch {}
@@ -245,6 +241,20 @@ function probe(cwd) {
 
 // ---------- notifications ----------
 const watching = id => [...clients].some(c => c.watch === id && c.visible)
+// Box health: a push when the disk passes 80% or memory 90%, at most once in 6 hours for each, again only after it drops.
+const health = { disk: 0, mem: 0 }
+setInterval(() => {
+  try {
+    const d = fs.statfsSync('/'), disk = 100 * (1 - d.bavail / d.blocks)
+    const m = Object.fromEntries(fs.readFileSync('/proc/meminfo', 'utf8').split('\n').filter(Boolean).map(l => [l.split(':')[0], parseInt(l.split(':')[1])]))
+    const mem = 100 * (1 - m.MemAvailable / m.MemTotal)
+    for (const [k, v, max, text] of [['disk', disk, 80, `Disk ${Math.round(disk)}% full. Move data to the bucket (mybucket put).`], ['mem', mem, 90, `Memory ${Math.round(mem)}% used. Processes are killed at the limit.`]]) {
+      if (v < max - 5) health[k] = 0
+      else if (v >= max && Date.now() - health[k] > 6 * 3600e3) { health[k] = Date.now(); push.notify([], { title: 'Server', body: text, tag: 'health-' + k }) }
+    }
+  } catch (e) { console.warn('health check', e.message) }
+}, 5 * 60e3).unref()
+
 async function notify(kinds, id, body, fallback) {
   if (!kinds.every(push.wants) || watching(id)) return
   const info = await getSessionInfo(id).catch(() => null)
@@ -285,7 +295,7 @@ function diskJobs(id, running) {
 
 class Live {
   constructor({ id, cwd, mode, model, effort, fast, think, items = [], resume, fork }) {
-    this.effort = effort || ''; this.think = think !== false; this.taskList = []; this.jobs = new Map(); this.keepUntil = 0; this.crons = 0; this.percent = null; this.fast = !!fast; this.fastState = null; this.suggestion = ''
+    this.effort = effort || ''; this.think = think !== false; this.taskList = []; this.jobs = new Map(); this.keepUntil = 0; this.crons = 0; this.percent = null; this.used = resume ? tail(resume).used : 0; this.max = 0; this.fast = !!fast; this.fastState = null; this.suggestion = ''
     this.id = id; this.cwd = cwd; this.mode = mode; this.model = model || ''
     this.items = items; this.partial = null; this.busy = false; this.tasks = 0
     this.asks = new Map(); this.inbox = []; this.wake = null; this.closed = false; this.touched = Date.now(); this.commands = []
@@ -347,7 +357,8 @@ class Live {
   get needed() { return this.busy || this.tasks > 0 || this.running > 0 || this.asks.size > 0 || this.inbox.length > 0 || this.crons > 0 || Date.now() < this.keepUntil }
   emit(m) { for (const c of clients) if (c.watch === this.id) c.tx({ ...m, id: this.id }) }
   add(items) { if (items.length) { this.items.push(...items); this.emit({ t: 'items', items }) } }
-  state() { return { busy: this.busy, mode: this.mode, model: this.model, effort: this.effort, fast: this.fast, think: this.think, percent: this.percent, fastState: this.fastState, suggestion: this.suggestion, tasks: this.tasks, live: !this.closed } }
+  state() { return { busy: this.busy, mode: this.mode, model: this.model, effort: this.effort, fast: this.fast, think: this.think, percent: this.percent, used: this.used, max: this.max, fastState: this.fastState, suggestion: this.suggestion, tasks: this.tasks, live: !this.closed } }
+  readContext() { this.q.getContextUsage().then(c => { this.percent = c.percentage; this.max = c.maxTokens; this.emit({ t: 'state', ...this.state() }) }).catch(() => {}) }
   setBusy(b) { this.busy = b; this.touched = Date.now(); this.emit({ t: 'state', ...this.state() }); pushList() }
 
   send(text, images) {
@@ -355,7 +366,9 @@ class Live {
     if (text) content.push({ type: 'text', text })
     const u = randomUUID()
     this.inbox.push({ type: 'user', uuid: u, message: { role: 'user', content }, parent_tool_use_id: null })
-    this.add([{ k: 'user', text, images: images.length || undefined, u, at: Date.now() }])
+    this.add([{ k: 'user', text, images: images.length || undefined, u, at: Date.now(), mid: this.busy || undefined }])
+    // Photos of recent messages, for previews before Claude picks a queued message up and saves it.
+    if (images.length) { this.pics ||= new Map(); this.pics.set(u, images); if (this.pics.size > 20) this.pics.delete(this.pics.keys().next().value) }
     this.suggestion = ''; this.setBusy(true)
     this.wake?.()
   }
@@ -398,7 +411,7 @@ class Live {
           }
         } else if (m.type === 'assistant' || m.type === 'user') {
           if (m.isReplay) continue
-          if (m.type === 'assistant' && !m.parent_tool_use_id) this.partial = null
+          if (m.type === 'assistant' && !m.parent_tool_use_id) { this.partial = null; const n = ctxUsed(m.message?.usage); if (n && n !== this.used) { this.used = n; if (!this.max) this.readContext(); this.emit({ t: 'state', ...this.state() }) } }
           if (m.type === 'assistant') this.planned(m)
           this.add(toItems(m))
         } else if (m.type === 'result') {
@@ -408,7 +421,7 @@ class Live {
           this.stopping = false
           this.setBusy(this.inbox.length > 0)
           if (!watching(this.id)) { saved.unread[this.id] = 1; save() }
-          this.q.getContextUsage().then(c => { this.percent = c.percentage; this.emit({ t: 'state', ...this.state() }) }).catch(() => {})
+          this.readContext()
           if (!quiet) notify(['done'], this.id, m.is_error ? 'Stopped with an error' : last?.k === 'text' ? last.text.replace(/[#*`_>|]/g, '').replace(/\s+/g, ' ').trim() : 'Finished', this.firstText()).catch(() => {})
         } else if (m.type === 'rate_limit_event') {
           const r = m.rate_limit_info, key = r.status + r.rateLimitType
@@ -485,8 +498,8 @@ async function snapshot(c, id, limit = 150) {
     state: l ? l.state() : outside(o, end) })
   c.sent = l ? null : { n: items.length, last: items.at(-1), where: o?.where }
 }
-const outside = (o, end) => ({ busy: !!o?.busy, live: false, queued: o?.busy ? end.queued : 0, last: { model: end.model, effort: end.effort, at: end.at } })
-// A chat open in VS Code grew: send only its new steps and its state, not the last 150 steps again.
+const outside = (o, end) => ({ busy: !!o?.busy, live: false, used: end.used, queued: o?.busy ? end.queued : 0, last: { model: end.model, effort: end.effort, at: end.at } })
+// A chat open in VS Code grew: send only its new steps and its state, so the phone keeps what is open and on screen.
 // A rewind, a summary or VS Code closing the chat changes the earlier steps: then everything goes again.
 async function follow(c, id) {
   const items = await history(id), o = openElsewhere().get(id), s = c.sent

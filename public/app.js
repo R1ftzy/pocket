@@ -22,7 +22,7 @@ function connect() {
   if (ws && ws.readyState < 2) return
   const u = new URL('ws', location.href); u.protocol = u.protocol.replace('http', 'ws'); u.search = u.hash = ''
   const s = ws = new WebSocket(u)
-  s.onopen = () => { retry = 0; up = true; $('net').hidden = true; vis(); tx({ t: 'list' }); if (!id) probe(); if (id) tx({ t: 'open', id, limit: Math.max(150, loaded) }); paint() }
+  s.onopen = () => { retry = 0; up = true; $('net').hidden = true; vis(); tx({ t: 'list' }); if (!id) probe(); if (id) tx({ t: 'open', id, limit: Math.max(150, loaded) }); paint(); loadPrompts(); flushOutbox() }
   s.onmessage = e => { seen = Date.now(); const m = JSON.parse(e.data); on[m.t]?.(m) }
   s.onclose = () => {
     if (ws !== s) return
@@ -90,16 +90,16 @@ const on = {
   sent(m) { if (pending?.n !== m.n) return; pending = null; pics = []; files = []; $('text').value = ''; store.set('draft.' + (id || 'new'), ''); store.set('draft.new', ''); grow(); drawPics(); stick = true; paint() },
   conflict(m) {
     const p = pending; pending = null; paint()
-    sheet(`This chat is open in ${m.where}`, el('p', { textContent: m.busy ? 'Claude is still working there. You can wait, or continue in a copy of the chat.' : `If you continue here, reload the chat in ${m.where} before you use it there again. Otherwise the two can drift apart.` }),
+    sheet(`This chat is open in ${m.where}`, el('p', { textContent: m.busy ? `Claude is still working there. You can wait, continue in a copy, or send here anyway: Claude then also works on this chat here while ${m.where} keeps going, and the two can write over each other. Reload the chat in ${m.where} afterwards.` : `If you continue here, reload the chat in ${m.where} before you use it there again. Otherwise the two can drift apart.` }),
       m.busy ? null : btn('pri', 'Continue here', () => { close(); go({ ...p.m, force: true }) }),
-      btn(m.busy ? 'pri' : 'sec', 'Continue in a copy', () => { close(); go({ ...p.m, fork: true }) }), btn('sec', 'Cancel', close))
+      btn(m.busy ? 'pri' : 'sec', 'Continue in a copy', () => { close(); go({ ...p.m, fork: true }) }), m.busy ? btn('sec', 'Send here anyway', () => { close(); go({ ...p.m, force: true }) }) : null, btn('sec', 'Cancel', close))
   },
   error(m) { if (pending && pending.n === m.n) failSend(m.text); else toast(m.text) },
 }
 const take = s => { if (s.live) { mode = s.mode; model = s.model; effort = s.effort; fast = s.fast; think = s.think } }
 const picks = () => { mode = store.get('mode', 'default'); model = store.get('model', ''); effort = store.get('effort', ''); fast = store.get('fast', false); think = store.get('think', true) }
-let cmdErr = ''
-async function probe() { const c = cwd; cmdErr = ''; try { const r = await req('probe', { cwd: c }); if (c === cwd && !(st.live && commands.length)) commands = r } catch (e) { if (c === cwd) cmdErr = e.message; if (c === cwd && /^No such folder/.test(e.message) && c !== '~') { toast(`${short(c)} is gone, so new chats start in your home folder`); cwd = '~'; store.set('cwd', '~'); if (!id) hello(); paint(); return probe() } } if (c === cwd) { drawCmds(); menuDraw?.() } }
+let cmdErr = '', turnAt = 0
+async function probe() { const c = cwd; cmdErr = ''; if (!commands.length) commands = store.get('cmds.' + c, []); try { const r = await req('probe', { cwd: c }); store.set('cmds.' + c, r); if (c === cwd && !(st.live && commands.length)) commands = r } catch (e) { if (c === cwd) cmdErr = e.message; if (c === cwd && /^No such folder/.test(e.message) && c !== '~') { toast(`${short(c)} is gone, so new chats start in your home folder`); cwd = '~'; store.set('cwd', '~'); if (!id) hello(); paint(); return probe() } } if (c === cwd) { drawCmds(); menuDraw?.() } }
 const failSend = t => { pending = null; paint(); toast(t) }
 let tt; const toast = t => { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => { $('toast').hidden = true }, 5000) }
 
@@ -161,14 +161,14 @@ function add(items) {
   const put = n => { (turn || log).append(n); made.push(n) }
   for (const i of items) {
     if (i.k === 'user') {
-      const b = el('div', { className: 'user' }, i.text || null, i.images ? el('small', { textContent: i.images === 1 ? '1 photo' : `${i.images} photos` }) : null)
+      const b = el('div', { className: 'user' }, i.text || null, i.images ? photos(i) : null)
       if (i.text.length > 900) b.classList.add('long')
       b.say = i.text.trim() || (i.images === 1 ? '1 photo' : `${i.images} photos`); b.past = !pinNew
       b.onclick = () => { if (getSelection().toString()) return; if (b.classList.contains('stuck')) return void b.classList.toggle('open'); b.classList.contains('long') ? b.classList.remove('long') : userSheet(i) }
-      turn = el('div', { className: 'turn' }); log.append(turn); put(b); if (i.at) put(el('time', { className: 'when', textContent: clock(i.at) }))
+      turn = el('div', { className: 'turn' }); log.append(turn); put(b); if (i.at) put(el('time', { className: 'when', textContent: clock(i.at) })); if (!i.mid) turnAt = i.at || turnAt   // a message sent while Claude works does not restart the clock
     } else if (i.k === 'text') put(reply1(i))
     else if (i.k === 'note') put(el('div', { className: 'note' + (i.err ? ' err' : ''), textContent: i.text }))
-    else if (i.k === 'think') put(el('details', { className: 'think' }, el('summary', {}, el('span', { textContent: 'Thought' })), el('div', { textContent: i.text })))
+    else if (i.k === 'think') put(el('details', { className: 'think' }, el('summary', {}, el('span', { textContent: i.label || 'Thought' })), el('div', { textContent: i.text })))
     else if (i.k === 'tool') {
       const [a, b] = label(i.name, i.input), d = el('details', { className: 'run' }, el('summary', {}, el('b', { textContent: a }), el('span', { textContent: b || '' })))
       d.addEventListener('toggle', () => { if (d.open && !d.filled) { d.filled = 1; d.append(detail(i.name, i.input)); const f = i.input?.file_path || i.input?.notebook_path; if (f) d.append(btn('sec', 'Open file', () => fileSheet(f))); if (d.result) d.append(el('pre', { textContent: d.result })); if (d.agent) d.append(btn('sec', 'Open transcript', () => jobView(d.agent, i.input?.description))) } })
@@ -177,6 +177,7 @@ function add(items) {
       const d = tools.get(i.id); if (!d) continue
       d.classList.remove('run'); d.classList.toggle('bad', i.err); d.result = i.text; d.agent = i.agent
       if (d.filled && i.text) d.append(el('pre', { textContent: i.text }))
+      if (i.imgs && !d.pics) { d.pics = photos({ images: i.imgs, u: i.u }, i.id); d.after(d.pics) }
     }
   }
   if (!st.busy) for (const t of tools.values()) t.classList.remove('run')
@@ -236,7 +237,7 @@ function drawHome() {
   const u = store.get('usage', null), lim = (u?.limits || []).map(l => el('div', { className: 'hlim' }, el('div', {}, el('span', { textContent: l.name }), el('b', { textContent: Math.round(l.percent) + '%' })), bar(l.percent), l.resets ? el('small', { textContent: 'Resets ' + clock(l.resets) }) : null))
   const code = location.pathname.includes('/proxy/') ? location.pathname.split('/proxy/')[0] + '/' : '', act = (d, t, f) => el('button', { className: 'hact', onclick: f }, icon(d), t)
   const acts = el('div', { className: 'hacts' }, act('M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'Files', openFiles), code ? act('M8 7l-5 5 5 5M16 7l5 5-5 5', 'VS Code', () => open(code, '_blank', 'noopener')) : null, act('M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8v4.4M9 14.8v4.4', 'Settings', () => settings()))
-  const app = matchMedia('(display-mode:standalone)').matches || navigator.standalone, ios = /iPhone|iPad/.test(navigator.userAgent)
+  const app = matchMedia('(display-mode:standalone),(display-mode:fullscreen)').matches || navigator.standalone, ios = /iPhone|iPad/.test(navigator.userAgent)
   const pin = !app && !store.get('pinned', false) && (askInstall || ios) ? el('div', { className: 'hcard hpin' }, el('span', { className: 'ht' }, el('b', { textContent: 'Pin Pocket to this device' }), el('small', { textContent: askInstall ? 'It opens in its own window, with its own icon' : 'Tap Share, then Add to Home Screen' })), askInstall ? btn('pri', 'Pin', async () => { const e = askInstall; askInstall = null; e.prompt(); if ((await e.userChoice).outcome === 'accepted') store.set('pinned', true); drawHome() }) : null, btn('mini', 'Not now', () => { store.set('pinned', true); drawHome() })) : null
   box.replaceChildren(...[pin, acts, sec('Needs you', need.map(row), 'hot'), sec('Working now', busy.map(row)), sec('Usage', lim, 'use'), el('div', { className: 'hgrid' }, ...[sec('Continue', rest.map(row)), el('div', {}, ...[sec('Start in a folder', dirs), ].filter(Boolean))].filter(Boolean))].filter(Boolean))
   fitHome()
@@ -290,10 +291,11 @@ function drawList() {
   const f = $('search').value.trim().toLowerCase(), box = $('list'), top = box.scrollTop; let day = ''
   box.replaceChildren()
   const now = new Date().setHours(0, 0, 0, 0)
-  for (const s of [...list].sort((a, b) => (b.asks > 0) - (a.asks > 0) || b.at - a.at)) {
+  const pins = store.get('pins', [])
+  for (const s of [...list].sort((a, b) => (b.asks > 0) - (a.asks > 0) || pins.includes(b.id) - pins.includes(a.id) || b.at - a.at)) {
     if (f && !(s.title + ' ' + s.cwd).toLowerCase().includes(f) && !inText?.has(s.id)) continue
     if (!f && !!s.archived !== showOld) continue
-    const d = s.asks ? 'Needs you' : s.at >= now ? 'Today' : s.at >= now - 864e5 ? 'Yesterday' : s.at >= now - 7 * 864e5 ? 'Past week' : 'Older'
+    const d = s.asks ? 'Needs you' : pins.includes(s.id) ? 'Pinned' : s.at >= now ? 'Today' : s.at >= now - 864e5 ? 'Yesterday' : s.at >= now - 7 * 864e5 ? 'Past week' : 'Older'
     if (d !== day) box.append(el('h3', { textContent: day = d }))
     const b = el('button', { className: 'row1' + (s.unread ? ' un' : ''), onclick: () => { side(false); openChat(s.id) } }, el('div', { className: 't' }, el('span', { textContent: s.title }), s.asks || s.busy || s.jobs || s.unread ? el('i', { textContent: s.asks ? 'Waiting' : s.busy || s.jobs ? 'Working' : 'New' }) : null), el('small', { textContent: short(s.cwd) + (s.where ? ` · open in ${s.where}` : '') }))
     if (s.id === id) b.setAttribute('aria-current', 'true')
@@ -306,15 +308,15 @@ function drawList() {
   box.scrollTop = top; $('dot').hidden = !list.some(s => (s.asks || s.unread) && s.id !== id)
 }
 let findT; $('search').oninput = () => { inText = null; drawList(); clearTimeout(findT); const q = $('search').value.trim(); if (q.length > 2) findT = setTimeout(async () => { try { const r = await req('search', { q }); if ($('search').value.trim() === q) { inText = new Set(r); drawList() } } catch {} }, 350) }
-const side = o => { document.body.classList.toggle('side', o); if (o) { tx({ t: 'list' }); document.activeElement?.blur() } }
+const side = o => { document.body.classList.toggle('side', o); if (o) { tx({ t: 'list' }); document.activeElement?.blur(); tiles() } }
 // On a laptop the chat list can be folded away. The choice is kept in this browser.
 const roomy = matchMedia('(min-width:1000px)')
-function fold(o, focus = true) { store.set('slim', o); document.documentElement.classList.toggle('slim', o); if (o) document.body.classList.remove('side'); else tx({ t: 'list' }); if (focus) $(o ? 'menu' : 'fold').focus({ preventScroll: true }) }
+function fold(o, focus = true) { store.set('slim', o); document.documentElement.classList.toggle('slim', o); if (o) document.body.classList.remove('side'); else { tx({ t: 'list' }); tiles() }; if (focus) $(o ? 'menu' : 'fold').focus({ preventScroll: true }) }
 $('fold').onclick = () => fold(true)
 addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b' && roomy.matches && !document.querySelector('dialog[open]')) { e.preventDefault(); fold(!store.get('slim', false), false) } })
 $('menu').onclick = () => roomy.matches ? fold(false) : side(true); $('scrim').onclick = () => { side(false); if (!wide.matches) showFiles(false) }
 
-function reset() { jobs = []; drawJobs();  shownChat = null; picked = false;  store.set('draft.' + (id || 'new'), $('text').value); asks = []; commands = []; tools.clear(); partial = null; st = {}; where = null; loaded = 0; stick = true; pics = []; files = []; marks = []; $('cards').replaceChildren(); $('live').replaceChildren(); drawPics() }
+function reset() { turnAt = 0; jobs = []; drawJobs();  shownChat = null; picked = false;  store.set('draft.' + (id || 'new'), $('text').value); asks = []; commands = []; tools.clear(); partial = null; st = {}; where = null; loaded = 0; stick = true; pics = []; files = []; marks = []; $('cards').replaceChildren(); $('live').replaceChildren(); drawPics() }
 function openChat(to, push = true) {
   reset(); id = to; title = list.find(x => x.id === to)?.title || ''; picks(); clearNotes()
   $('log').replaceChildren(el('div', { className: 'note', textContent: 'Loading…' })); tail()
@@ -340,6 +342,16 @@ function flow(change, end, shut) {
   const fin = () => { flowing = null; b.classList.remove('flow'); end?.(); foot() }
   if (still() || Math.abs(h0 - h1) < 1) return fin()
   b.classList.add('flow'); flowing = b.animate([{ height: h0 + 'px' }, { height: h1 + 'px' }], { duration: 350, easing: 'cubic-bezier(.2,.8,.2,1)' }); flowing.onfinish = fin
+}
+// Pictures in chats (your photos, tools' screenshots): plain files the browser fetches in parallel and keeps. Tap one to see it whole.
+function photos(i, tool) {
+  const row = el('div', { className: 'photos' })
+  for (let k = 0; k < i.images; k++) {
+    const src = `img/${id}/${i.u}/${k}${tool ? '/' + tool : ''}`, im = el('img', { src, alt: 'Photo', decoding: 'async', onclick: e => { e.stopPropagation(); sheet('Photo', el('img', { src, className: 'full', alt: 'Photo' })) } })
+    im.onerror = () => im.tried ? im.replaceWith(el('small', { textContent: 'Photo not found' })) : setTimeout(() => { im.tried = 1; im.src = src + '?r' }, 3000)   // a tool's picture can be asked for before Claude Code saves it
+    row.append(im)
+  }
+  return row
 }
 function sheet(t, ...kids) {
   menuDraw = null; kids = kids.filter(Boolean); closing = false
@@ -377,6 +389,7 @@ $('mode').onclick = () => fromBar('mode', modeSheet)
 function setMode(k) { mode = k; if (k !== 'bypassPermissions') store.set('mode', k); if (st.live) tx({ t: 'mode', id, mode: k }); paint() }
 function askBypass() { sheet('Turn on Bypass?', el('p', { textContent: 'Claude will run any command and change any file on this box without asking, including deleting things or pushing code. Text in a web page or file could also trick it into doing harm. It stays on for this chat until you change it.' }), btn('sec danger', 'Turn on for this chat', () => { close(); setMode('bypassPermissions') }), btn('pri', 'Cancel', close)) }
 const EFFORT = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
+const SHORT = { low: 'Low', medium: 'Med', high: 'High', xhigh: 'XH', max: 'Max' }   // the message bar has room for a few letters
 const info = v => models.find(m => (m.value === 'default' ? '' : m.value) === v)
 const toggle = (t, d, on, f, off) => { const b = el('button', { className: 'tog', disabled: !!off, onclick: () => f(!on) }, el('span', {}, t, el('small', { textContent: d })), el('i')); b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', on); return b }
 const keepOpen = (t, d, sel, f) => { const b = opt(t, d, sel, () => {}); b.onclick = f; return b }
@@ -568,7 +581,7 @@ function fontsPage() {
     }); seg.redraw = () => { const i = ['default', 'google', 'device', 'file'].indexOf(f().kind); seg.style.setProperty('--i', i); [...seg.children].forEach((b, n) => b.setAttribute('aria-pressed', n === i)) }
     render(); return [h3(title), card(el('div', { className: 'line' }, seg), body)]
   }
-  return [...slot('Interface', 'ui', LOOK.GOOGLE, 'Menus, buttons and your messages'), ...slot('Replies', 'read', LOOK.GOOGLE, 'Claude’s answers read in this font'), ...slot('Code', 'code', LOOK.GOOGLE_CODE, 'const answer = 42 // code blocks'),
+  return [...slot('Interface', 'ui', [...LOOK.GOOGLE_CODE, ...LOOK.GOOGLE], 'Menus, buttons and your messages'), ...slot('Replies', 'read', [...LOOK.GOOGLE_CODE, ...LOOK.GOOGLE], 'Claude’s answers read in this font'), ...slot('Code', 'code', LOOK.GOOGLE_CODE, 'const answer = 42 // code blocks'),
     el('p', { className: 'say', textContent: 'Google fonts are fetched by the box and kept there, so the page still loads nothing from other sites. Font files stay in this browser.' })]
 }
 function bgPage() {
@@ -598,6 +611,7 @@ function layoutPage() {
       line('Interface', 'Buttons, lists and menus: the whole app', segment('Interface size', [['s', 'Small'], ['m', 'Normal'], ['l', 'Large'], ['x', 'Huge']], () => store.get('uiSize', 'm'), v => { set('uiSize', v); fit() })),
       line('Chat width', 'Wider shows more on a big screen', segment('Chat width', [['n', 'Narrow'], ['m', 'Normal'], ['w', 'Wide'], ['f', 'Full']], () => store.get('chatWidth', 'm'), v => set('chatWidth', v)))),
     h3('Phone'), card(line('Status bar', 'Behind the clock and battery. iPhone (app from the Home Screen): a shade or frosted glass over the page. Android: Shadow makes the bar a darker band, Glass and Clear match the page', segment('Status bar', [['shadow', 'Shadow'], ['glass', 'Glass'], ['clear', 'Clear']], () => store.get('sbar', 'shadow'), v => set('sbar', v)))),
+    h3('Screen'), card(flip('Full screen', matchMedia('(display-mode: fullscreen)').matches && !document.fullscreenElement ? 'The installed app is already full screen, so this does nothing here' : 'Hides the notification bar from your first tap after Pocket opens. Adding a photo brings the bar back. For full screen with no notice, remove Pocket from the home screen and install it again', () => store.get('full', false), v => { store.set('full', v); v ? goFull() : document.fullscreenElement && document.exitFullscreen().catch(() => {}) }), flip('Compact', 'Smaller text and tighter edges, so more fits on the screen', () => store.get('compact', false), v => set('compact', v)), flip('Top bar in the camera row', 'In the installed app (full screen), the top bar sits level with the front camera', () => store.get('camrow', true), v => set('camrow', v))),
     h3('Chat'), card(flip('Hide the chat list', 'On a laptop. Ctrl+B does the same', () => store.get('slim', false), v => set('slim', v)), flip('Always centre the message bar', 'Keeps it in the middle of the screen when sidebars are open', () => store.get('centre', false), v => set('centre', v)), flip('Keep the prompt in view', 'The prompt being answered stays at the top while you scroll', () => store.get('pinPrompt', true), v => { set('pinPrompt', v); pin() }), flip('Focus view', 'Hide thinking and tool steps', () => store.get('focus', false), v => set('focus', v)),
       line('Animations', '', segment('Animations', [['auto', 'System'], ['on', 'On'], ['off', 'Off']], () => store.get('motion', 'auto'), v => set('motion', v)))),
     h3('Model'), card(flip('Match VS Code', 'New chats start with the model and effort set in VS Code. Opened chats keep the one they used last', matching, v => { store.set('follow', v); if (v) { picked = false; matchVs() } else if (!st.live) { store.set('model', model); store.set('effort', effort); store.set('fast', fast); store.set('think', think) } paint() }))]
@@ -661,19 +675,20 @@ function fitHome() {
 }
 addEventListener('resize', fitHome)
 function grow() { T.style.height = 'auto'; T.style.height = T.scrollHeight + 'px'; foot(); if (stick) bottom() }
-T.oninput = () => { grow(); store.set('draft.' + (id || 'new'), T.value); drawCmds(); paint() }
-T.onkeydown = e => { if (e.key === 'Tab' && !e.shiftKey) { const b = $('cmds').hidden ? null : $('cmds').querySelector('button'); if (b || !$('sug').hidden) { e.preventDefault(); (b || $('sug')).click() } return }
+T.oninput = () => { grow(); store.set('draft.' + (id || 'new'), T.value); drawCmds(); paint(); suggest() }
+T.onkeydown = e => { if (ghostText && ((e.key === 'Tab' && !e.shiftKey) || (e.key === 'ArrowRight' && T.selectionStart === T.value.length))) { e.preventDefault(); takeGhost(); return }
+  if (e.key === 'Tab' && !e.shiftKey) { const b = $('cmds').hidden ? null : $('cmds').querySelector('button'); if (b || !$('sug').hidden) { e.preventDefault(); (b || $('sug')).click() } return }
   if (e.key === 'Escape') { if (!$('cmds').hidden) flow(() => { $('cmds').hidden = true }); else if (st.busy && st.live) $('stop').click() }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover:hover) and (pointer:fine)').matches) { e.preventDefault(); $('send').click() } }
-const put = t => { T.value = t; T.focus(); grow(); store.set('draft.' + (id || 'new'), t); drawCmds(); paint() }
+const put = t => { T.value = t; T.focus(); grow(); store.set('draft.' + (id || 'new'), t); drawCmds(); paint(); suggest() }
 function drawCmds() {
-  const m = T.value.match(/^\/([\w:.-]*)$/), box = $('cmds'); let kids = []
+  const m = slashWord(), box = $('cmds'); let kids = []
   if (m) {
     const f = m[1].toLowerCase(), names = c => [c.name, ...(c.aliases || [])].map(x => x.toLowerCase())
     const rank = c => { const ns = names(c); return ns.includes(f) ? 0 : ns.some(x => x.startsWith(f)) ? 1 : ns.some(x => x.split(/[:_-]/).some(w => w.startsWith(f))) ? 2 : ns.some(x => x.includes(f)) ? 3 : f.length > 2 && c.description.toLowerCase().includes(f) ? 4 : 9 }
     const hits = commands.map((c, i) => [rank(c), i, c]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 60)
-    kids = hits.map(([, , c]) => el('button', { className: 'row1', onclick: () => put(`/${c.name} `) }, `/${c.name} `, c.hint ? el('span', { className: 'arg', textContent: c.hint }) : null, el('small', { textContent: c.description })))
-    if (!kids.length) kids = [el('div', { className: 'hint', textContent: commands.length ? 'No matching command' : cmdErr || 'Loading commands…' })]
+    kids = hits.map(([, , c]) => el('button', { className: 'row1', onclick: () => takeCmd(c.name) }, `/${c.name} `, c.hint ? el('span', { className: 'arg', textContent: c.hint }) : null, el('small', { textContent: c.description })))
+    if (!kids.length && m.index === 0) kids = [el('div', { className: 'hint', textContent: commands.length ? 'No matching command' : cmdErr || 'Loading commands…' })]   // mid-message: stay quiet for paths
   } else if (atWord()) { drawAt(); return } else { const c = commands.find(c => T.value === `/${c.name} `); if (c?.hint) kids = [el('div', { className: 'hint', textContent: c.hint })] }
   if (panel === 'bar') { if (!kids.length) return; panel = null; menuDraw = null; $('dock').hidden = true; document.body.classList.remove('docked') }
   if (box.hidden && !kids.length) return
@@ -681,7 +696,14 @@ function drawCmds() {
 }
 $('slash').onclick = () => fromBar('menu', menu)
 $('sug').onclick = () => put(st.suggestion)
-function go(m) { if (pending) return; m.n = ++n; pending = { n, m }; if (!tx(m)) failSend('Not connected. Your message is still here.'); paint() }
+function go(m) { if (pending) return; m.n = ++n; pending = { n, m }; if (!tx(m)) m.t === 'send' ? queueSend(m) : failSend('Not connected. Your message is still here.'); paint() }
+// No connection: keep the message in this browser and send it when the connection is back.
+function queueSend(m) {
+  const q = store.get('outbox', []); store.set('outbox', [...q, m])
+  if (store.get('outbox', []).length !== q.length + 1) return failSend('Not connected, and the photos are too big to keep. Your message is still here.')
+  on.sent({ n: m.n }); toast('No connection. Pocket sends it when the connection is back.')
+}
+const flushOutbox = () => { const q = store.get('outbox', []); store.set('outbox', []); for (const m of q) tx(m); if (q.length) toast(`Sent ${q.length} waiting message${q.length > 1 ? 's' : ''}`) }
 $('send').onclick = () => {
   const text = [T.value.trim(), ...files.map(f => `@"${f.path}"`)].filter(Boolean).join('\n'); if (!text && !pics.length) return
   if (!$('cmds').hidden) flow(() => { $('cmds').hidden = true })
@@ -689,7 +711,10 @@ $('send').onclick = () => {
   go({ t: 'send', id, cwd, text, mode, model, effort, fast, think, images: pics.map(({ type, data }) => ({ type, data })) })
 }
 $('stop').onclick = () => tx({ t: 'stop', id })
-$('file').onchange = async e => { const fs = [...e.target.files]; e.target.value = ''; await addPics(fs) }
+for (const b of ['send', 'stop']) $(b).onpointerdown = e => e.preventDefault()   // keeps the keyboard open, so the button stays under the finger
+// The other buttons in the box row: a tap that closes the keyboard first moves the row, and the tap misses. Close it after the tap.
+for (const b of document.querySelectorAll('#box button')) if (!['send', 'stop'].includes(b.id)) { b.addEventListener('pointerdown', e => { if (document.activeElement === T) e.preventDefault() }); if (b.id !== 'slash') b.addEventListener('click', () => T.blur()) }
+$('file').onchange = async e => { const fs = [...e.target.files]; e.target.value = ''; picking = 0; if (!fs.length) return toast('The picker sent back no photo'); toast(`Adding ${fs.length} photo${fs.length > 1 ? 's' : ''}…`); await addPics(fs) }
 T.onpaste = e => { const f = [...e.clipboardData.files]; if (f.length) { e.preventDefault(); addAny(f) } }
 async function addPics(files) {
   for (const f of files.slice(0, 8 - pics.length)) {
@@ -699,7 +724,7 @@ async function addPics(files) {
       const k = Math.min(1, 1568 / Math.max(im.naturalWidth, im.naturalHeight)), cv = el('canvas', { width: Math.round(im.naturalWidth * k), height: Math.round(im.naturalHeight * k) }), x = cv.getContext('2d')
       x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); x.drawImage(im, 0, 0, cv.width, cv.height)
       const d = cv.toDataURL('image/jpeg', .85); pics.push({ type: 'image/jpeg', data: d.split(',')[1], src: d })
-    } catch { toast(`Could not read ${f.name}`) }
+    } catch (e) { toast(`Could not read ${f.name || 'the photo'}: ${e?.message || e}`) }
     URL.revokeObjectURL(url)
   }
   drawPics(); paint()
@@ -707,6 +732,9 @@ async function addPics(files) {
 function drawPics() { $('chips').replaceChildren(...files.map(f => { const b = el('button', { textContent: f.name + '  ×', onclick: () => { files = files.filter(x => x !== f); drawPics(); paint() } }); b.setAttribute('aria-label', 'Remove ' + f.name); return b })); $('pics').replaceChildren(...pics.map(p => { const b = el('button', { onclick: () => { pics = pics.filter(x => x !== p); drawPics(); paint() } }, el('img', { src: p.src, alt: '' })); b.setAttribute('aria-label', 'Remove photo'); return b })); foot() }
 
 // ---------- files in messages ----------
+// A command can start anywhere in the message: "/" at the start or after a space, up to the cursor.
+const slashWord = () => T.value.slice(0, T.selectionStart).match(/(?:^|[\s'"(])\/([\w:.-]*)$/)
+function takeCmd(name) { const end = T.selectionStart, start = end - slashWord()[1].length - 1; T.setRangeText(`/${name} `, start, end, 'end'); T.focus(); T.oninput() }
 const atWord = () => T.value.slice(0, T.selectionStart).match(/(?:^|\s)@([^\s"]*)$/)
 let atN = 0
 async function drawAt() {
@@ -721,8 +749,8 @@ async function drawAt() {
 }
 function mention() { close(); const p = T.selectionStart, pre = p && !/\s/.test(T.value[p - 1]) ? ' @' : '@'; T.setRangeText(pre, p, p, 'end'); T.focus(); T.oninput() }
 $('add').onclick = () => fromBar('add', addSheet)
-const addSheet = () => sheet('Add to your message', opt('Photos', 'From your camera or gallery', false, () => $('file').click()), opt('Files', 'PDF, code, data. Up to 25 MB each', false, () => $('any').click()), opt('A file on the box', 'Search the project folder', false, mention))
-$('any').onchange = e => { const f = [...e.target.files]; e.target.value = ''; addAny(f) }
+const addSheet = () => sheet('Add to your message', opt('Photos', 'From your camera or gallery', false, () => pickFile('file')), opt('Files', 'PDF, code, data. Up to 25 MB each', false, () => pickFile('any')), opt('A file on the box', 'Search the project folder', false, mention))
+$('any').onchange = e => { const f = [...e.target.files]; e.target.value = ''; picking = 0; addAny(f) }
 async function addAny(fs) {
   const im = fs.filter(f => /^image\/(png|jpeg|gif|webp|heic|avif)/.test(f.type)); if (im.length) await addPics(im)
   for (const f of fs.filter(f => !im.includes(f))) {
@@ -783,9 +811,9 @@ function menu() {
     ['Message', 'Add photos or files', 'Attach from this device', addSheet, 1], ['Message', 'Mention a file', 'Point Claude at a project file', mention, 1],
     ['Files', 'Browse files', 'See the tree, download, change folder', () => openFiles(true), 1],
     ['Chat', 'New chat', 'Start in the same folder', () => { store.set('cwd', short(cwd)); newChat() }, 1], ['Chat', 'Rewind', 'Go back to an earlier message', rewindList, c], ['Chat', 'Copy this chat', 'Continue in a copy, keep the original', () => forkAt(), c],
-    ['Chat', 'Side question', 'Ask without adding to the chat', sideSheet, c], ['Chat', 'Find in this chat', '', findSheet, c], ['Chat', 'Files changed', 'Every edit Claude made in this chat', changesSheet, c], ['Chat', 'Bookmarks', '', marksSheet, c],
+    ['Chat', 'Side question', 'Ask without adding to the chat', sideSheet, c], ['Chat', 'Find in this chat', '', findSheet, c], ['Chat', 'Continue in VS Code', 'Opens the folder and copies the resume command', () => toVsCode(list.find(x => x.id === id) || { id, cwd }), c], ['Chat', 'Files changed', 'Every edit Claude made in this chat', changesSheet, c], ['Chat', 'Bookmarks', '', marksSheet, c],
     ['Chat', 'Tasks and agents', 'See, stop, or move work to the background', tasksSheet, c], ['Chat', 'Copy last reply', '', () => { const l = [...$('log').querySelectorAll('.acts button')].filter(b => b.mark).pop(); l ? copyText(l.mark) : toast('No reply yet') }, c], ['Chat', 'Export', 'Save or share as a text file', exportChat, c],
-    ['Model', 'Model and effort', $('model').textContent, modelSheet, 1], ['Model', 'Permissions', MODES[mode]?.[0] || mode, modeSheet, 1], ['Model', 'Output style', 'How Claude writes its replies', styleSheet, 1], ['Model', 'Context', 'What fills the context window', contextSheet, c], ['Model', 'Compact', 'Summarize older messages to free space', () => { T.value.trim() ? toast('Send or clear your message first') : go({ t: 'send', id, cwd, text: '/compact', mode, model, effort, fast, think, images: [] }) }, c],
+    ['Model', 'Model and effort', $('model').textContent, modelSheet, 1], ['Model', 'Permissions', MODES[mode]?.[0] || mode, modeSheet, 1], ['Model', 'Output style', 'How Claude writes its replies', styleSheet, 1], ['Model', 'Context', 'What fills the context window', contextSheet, c], ['Model', 'Compact', 'Summarize older messages to free space', compact, c],
     ['Setup', 'Account and usage', 'Plan limits and version', usageSheet, 1], ['Setup', 'MCP servers', 'Status, on or off, reconnect', mcpSheet, 1], ['Setup', 'Instructions and memory', 'CLAUDE.md and saved notes', memorySheet, 1], ['Setup', 'Permission rules and hooks', '', rulesSheet, 1],
     ['Pocket', 'Settings', 'Themes, colours, fonts, layout', () => settings('look'), 1], ['Pocket', 'Notifications', pushOn() ? 'On' : 'Off', () => settings('alerts'), 1]]
   menuDraw = () => {
@@ -853,9 +881,72 @@ let filesOn = false, filesAt = '', filesCwd = ''
 function showFiles(o) { filesOn = o; document.body.classList.toggle('files', o); if (wide.matches) store.set('filesOpen', o); $('tree').setAttribute('aria-expanded', o) }
 function openFiles() { if (!$('set').open) { side(false); close() } filesCwd = short(cwd); if (filesPos() === 'popup') return filesSheet(cwd); if (!$('filesin').children.length) $('filesin').replaceChildren(el('p', { className: 'hint', textContent: 'Loading…' })); showFiles(true); filesSheet(cwd) }
 $('tree').onclick = () => filesOn ? showFiles(false) : openFiles()
+
+// Server monitor, like htop: refreshed every 2 s while its panel is open and the page is in view.
+const pctBar = p => { const b = bar(p); b.classList.toggle('hot', p >= 85); return b }
+const gb = n => (n / 2 ** 30).toFixed(1)
+function monDraw(s) {
+  const core = (n, p) => el('div', { className: 'core' }, el('span', { textContent: n }), pctBar(p), el('em', { textContent: Math.round(p) + '%' }))
+  const row = (cls, ...t) => el('div', { className: 'pr' + cls, onclick: e => e.currentTarget.classList.toggle('open') }, ...t.map(x => el('span', { textContent: x })))
+  const d = Math.floor(s.up / 86400), h = Math.floor(s.up % 86400 / 3600)
+  return [
+    el('div', { className: 'cores' }, ...s.cores.map((p, i) => core(String(i), p))),
+    kv('CPU', `${Math.round(s.cpu)}% of ${s.cores.length} cores`), pctBar(s.cpu),
+    kv('Memory', `${gb(s.mem.used)} / ${gb(s.mem.total)} GB`), pctBar(100 * s.mem.used / s.mem.total),
+    s.swap.total ? kv('Swap', `${gb(s.swap.used)} / ${gb(s.swap.total)} GB`) : null,
+    kv('Load', `${s.load.join('  ')}  ·  up ${d ? d + 'd ' : ''}${h}h`), kv('Tasks', s.tasks),
+    el('div', { className: 'procs' }, row(' h', 'PID', 'CPU%', 'MEM%', 'RES', 'COMMAND'),
+      ...s.procs.map(p => row(p.cpu >= 50 ? ' busy' : '', p.pid, p.cpu.toFixed(1), p.mem.toFixed(1), /^\d+$/.test(p.res) ? sizeOf(p.res * 1024) : p.res, `${p.user === 'root' ? '[root] ' : ''}${p.cmd}`)))]
+}
+async function monSheet() {
+  const box = el('div', { className: 'mon' }, el('p', { textContent: 'Reading the server…' })); sheet('Server', box)
+  while (box.isConnected) {
+    if (!document.hidden) try { const s = await req('top'); if (box.isConnected) box.replaceChildren(...monDraw(s).filter(Boolean)) } catch (e) { box.replaceChildren(el('p', { textContent: e.message })) }
+    await new Promise(r => setTimeout(r, 2000))
+  }
+}
+$('mon').onclick = () => { side(false); monSheet() }
+$('use').onclick = () => { side(false); usageSheet() }
+$('find').onclick = () => { if (id) return findSheet(); roomy.matches ? fold(false) : side(true); setTimeout(() => $('search').focus(), 250) }   // home: search the chats
+// The drawer's tiles: server load every 3 s and plan usage every minute, while the drawer is on screen.
+let tilesOn = false, usageTry = 0
+const limitPct = (u, name) => u?.limits?.find(l => l.name === name)?.percent
+function useTile() {
+  const u = store.get('usage', null), h = limitPct(u, 'Current 5 hours'), w = limitPct(u, 'This week, all models')
+  $('use').lastElementChild.textContent = u ? (h == null && w == null ? 'No limits now' : [h != null ? `5 h ${Math.round(h)}%` : '', w != null ? `Week ${Math.round(w)}%` : ''].filter(Boolean).join('\n')) : '…'
+  const t = store.get('tokens', null)?.days?.at(-1); if (t?.day === today()) $('use').lastElementChild.textContent += `\nToday ${usd(t.usd)}`
+  $('use').classList.toggle('hot', Math.max(h || 0, w || 0) >= 80)
+}
+async function tiles() {
+  if (tilesOn) return; tilesOn = true
+  try {
+    while (document.body.classList.contains('side') || (roomy.matches && !document.documentElement.classList.contains('slim'))) {   // the drawer is on screen
+      if (!document.hidden && up) {
+        try { const s = await req('top'), m = 100 * s.mem.used / s.mem.total; $('mon').lastElementChild.textContent = `CPU ${Math.round(s.cpu)}%\nRAM ${Math.round(m)}%`; $('mon').classList.toggle('hot', s.cpu >= 90 || m >= 90) } catch {}
+        if (Date.now() - Math.max(usageTry, store.get('usage', null)?.at || 0) > 60e3) { usageTry = Date.now(); try { const u = await req('usage', { cwd }); store.set('usage', { at: Date.now(), limits: u.limits }) } catch {} }
+        if (Date.now() - (store.get('tokens', null)?.at || 0) > 60e3) try { store.set('tokens', { at: Date.now(), days: await req('tokens') }) } catch {}
+        useTile(); bell()
+      }
+      await new Promise(r => setTimeout(r, 3000))
+    }
+  } finally { tilesOn = false }
+}
+// Terminal: the box's own terminal page (/term/ on the same host), in a popup that stays loaded, so the shell keeps its screen between openings.
+const TERM = '/term/'
+$('term').onclick = () => {
+  const f = $('termf')
+  if (!f.src) { f.onload = () => { let ok = false; try { ok = f.contentDocument?.location.href.includes(TERM) } catch {} $('termno').hidden = ok; f.hidden = !ok }; f.src = TERM }
+  $('termd').showModal(); f.focus()
+}
+$('termx').onclick = () => $('termd').close()
+$('termtab').onclick = () => window.open(TERM, '_blank')
 document.body.dataset.files = filesPos()
-const contextSheet = () => loadSheet('Context', 'context', { id }, c => sheet('Context', el('p', { textContent: `${num(c.total)} of ${num(c.max)} tokens (${Math.round(c.percent)}%)` }), bar(c.percent), ...c.parts.map(p => kv(p.name, num(p.tokens))), c.auto ? el('p', { className: 'hint', textContent: `Older messages are summarized automatically near ${num(c.auto)}.` }) : null, done()))
-const usageSheet = () => loadSheet('Account and usage', 'usage', here(), u => sheet('Account and usage', ...(u.limits.length ? u.limits.flatMap(l => [kv(l.name, `${Math.round(l.percent)}%${l.resets ? ', resets ' + clock(l.resets) : ''}`), bar(l.percent)]) : [el('p', { textContent: 'No limits are in use right now.' })]), u.email ? kv('Account', u.email) : null, u.plan ? kv('Plan', u.plan) : null, u.lines ? kv('Lines changed in this run', `+${u.lines[0]} −${u.lines[1]}`) : null, kv('Claude Code', u.version || ''), kv('Folder', short(cwd)), id ? kv('Chat ID', id) : null, done()))
+const compact = () => { T.value.trim() ? toast('Send or clear your message first') : go({ t: 'send', id, cwd, text: '/compact', mode, model, effort, fast, think, images: [] }) }
+const contextSheet = () => loadSheet('Context', 'context', { id, model: st.live ? undefined : st.last?.model }, c => { if (id && !st.live) store.set(maxKey(), c.max); const now = ctxNow() || { used: c.total, percent: c.percent }; return sheet('Context', el('p', { textContent: `${num(now.used)} of ${num(c.max)} tokens (${Math.round(now.percent)}%)` }), bar(now.percent), now.used !== c.total ? el('p', { className: 'hint', textContent: `Measured from the last request. The parts below are Claude Code's estimate (${num(c.total)} in all).` }) : null, ...c.parts.map(p => kv(p.name, num(p.tokens))), c.auto ? el('p', { className: 'hint', textContent: `Older messages are summarized automatically near ${num(c.auto)}.` }) : null, id ? btn('pri', 'Compact now', () => { close(); compact() }) : null, done()) })
+const usd = n => '$' + (n >= 100 ? Math.round(n) : (n || 0).toFixed(2))
+const today = () => new Date().toLocaleDateString('sv')
+const tokenRows = () => { const d = store.get('tokens', null)?.days || [], top = Math.max(0.01, ...d.map(x => x.usd || 0)); return d.length ? [h3('Cost at API prices, last 7 days'), ...d.slice().reverse().flatMap(x => [kv(x.day === today() ? 'Today' : x.day.slice(5), `${usd(x.usd)} · ${num(x.fresh)} new · ${num(x.cached)} cached`), bar(100 * (x.usd || 0) / top)])] : [] }
+const usageSheet = () => loadSheet('Account and usage', 'usage', here(), u => sheet('Account and usage', ...tokenRows(), ...(u.limits.length ? u.limits.flatMap(l => [kv(l.name, `${Math.round(l.percent)}%${l.resets ? ', resets ' + clock(l.resets) : ''}`), bar(l.percent)]) : [el('p', { textContent: 'No limits are in use right now.' })]), u.email ? kv('Account', u.email) : null, u.plan ? kv('Plan', u.plan) : null, u.lines ? kv('Lines changed in this run', `+${u.lines[0]} −${u.lines[1]}`) : null, kv('Claude Code', u.version || ''), kv('Folder', short(cwd)), id ? kv('Chat ID', id) : null, done()))
 function mcpSheet() {
   const names = { connected: 'Connected', failed: 'Failed', 'needs-auth': 'Needs sign-in. Do this in a terminal with /mcp', pending: 'Still connecting', disabled: 'Off' }
   loadSheet('MCP servers', 'mcp', here(), function fill(s, draw) {
@@ -973,9 +1064,17 @@ function addRule() {
   const seg = (o, get, set) => { const d = el('div', { className: 'seg' }), draw = () => d.replaceChildren(...Object.entries(o).map(([k, n]) => keepOpen(n, '', get() === k, () => { set(k); draw() }))); draw(); return d }
   sheet('Add a rule', inp, sect('What happens'), seg(KIND, () => kind, v => { kind = v }), sect('Where it applies'), seg(WHERE, () => where, v => { where = v }), btn('pri', 'Add', async () => { try { await req('addRule', { ...here(), kind, where, rule: inp.value }); rulesSheet() } catch (e) { toast(e.message) } }), btn('sec', 'Cancel', rulesSheet))
 }
+const pinChat = chat => { const p = store.get('pins', []); store.set('pins', p.includes(chat) ? p.filter(x => x !== chat) : [chat, ...p]); drawList() }
+// VS Code here is code-server: open the chat's folder there and copy the command that resumes this chat in its terminal.
+async function toVsCode(s) {
+  const code = location.pathname.includes('/proxy/') ? location.pathname.split('/proxy/')[0] + '/' : ''
+  await copyText(`claude --resume ${s.id}`); toast('Resume command copied. Paste it in the VS Code terminal.')
+  if (code) open(`${code}?folder=${encodeURIComponent(s.cwd)}`, '_blank', 'noopener')
+}
 function chatSheet(s) {
   const inp = el('input', { value: s.title }); inp.setAttribute('aria-label', 'Chat name'); const call = (n, a) => req(n, { id: s.id, ...a }).catch(e => toast(e.message))
   sheet('Chat', el('p', { textContent: short(s.cwd) }), inp, btn('pri', 'Rename', () => { close(); const t = inp.value.trim(); if (t) { if (s.id === id) { title = t; paint() } tx({ t: 'rename', id: s.id, title: t }) } }),
+    btn('sec', store.get('pins', []).includes(s.id) ? 'Unpin' : 'Pin to the top', () => { close(); pinChat(s.id) }), btn('sec', 'Continue in VS Code', () => { close(); toVsCode(s) }),
     btn('sec', s.unread ? 'Mark as read' : 'Mark as unread', () => { close(); call('unread', { on: !s.unread }) }), btn('sec', s.archived ? 'Move out of archive' : 'Archive', () => { close(); call('archive', { on: !s.archived }) }), btn('sec', 'Copy chat ID', () => { close(); copyText(s.id) }),
     btn('sec danger', 'Delete', () => sheet('Delete this chat?', el('p', { textContent: `“${s.title}” is deleted from the box. This cannot be undone.` }), btn('sec danger', 'Delete', async () => { close(); try { await req('remove', { id: s.id }); if (s.id === id) newChat() } catch (e) { toast(e.message) } }), btn('pri', 'Keep it', close))))
 }
@@ -985,16 +1084,20 @@ function paintWork() {
   const q = where && !st.live && st.queued || 0; $('queued').hidden = !q; $('queued').textContent = q ? `${q} message${q > 1 ? 's' : ''} queued in ${where}. The text shows here when Claude picks ${q > 1 ? 'them' : 'it'} up.` : ''
   $('work').classList.toggle('thinking', partial?.k === 'think'); const pose = partial?.k === 'think' ? 'stand' : 'type', c = $('work').querySelector('.clawd')
   if (!c.classList.contains(pose)) c.replaceWith(clawd(pose))
-  $('work').querySelector('em').textContent = where && !st.live ? `Working in ${where}…` : partial?.k === 'think' ? 'Thinking…' : 'Working…'
+  const cur = [...tools.values()].reverse().find(d => d.classList.contains('run')), secs = turnAt ? Math.max(0, (Date.now() - turnAt) / 1000 | 0) : 0
+  const took = secs ? ` · ${secs >= 60 ? (secs / 60 | 0) + 'm ' : ''}${secs % 60}s` : '', step = cur ? ' · ' + cur.querySelector('summary').textContent.trim().slice(0, 90) : ''
+  $('work').querySelector('em').textContent = (where && !st.live ? `Working in ${where}` : partial?.k === 'think' ? 'Thinking' : 'Working') + took + step
 }
+setInterval(() => { if (!$('work').hidden) paintWork() }, 1000)   // the clock in the working line
 function paint() {
+  queueMicrotask(suggest); queueMicrotask(ctxChip)   // after this script has finished loading
   const has = T.value.trim() || pics.length || files.length
   document.querySelector('main>header').classList.toggle('chat', !!id)
   $('title').children[0].textContent = id ? title || 'Chat' : 'New chat'
-  $('title').children[1].textContent = (id && where ? `Open in ${where} · ` : st.tasks ? `${st.tasks} in background · ` : st.percent >= 50 ? `${Math.round(st.percent)}% of context used · ` : '') + short(cwd)
+  $('title').children[1].textContent = (id && where ? `Open in ${where} · ` : st.tasks ? `${st.tasks} in background · ` : (ctxNow()?.percent ?? st.percent) >= 50 ? `${Math.round(ctxNow()?.percent ?? st.percent)}% of context used · ` : '') + short(cwd)
   $('sug').hidden = !(st.suggestion && st.live && !st.busy && !has && !asks.length); if ($('sug').lastElementChild.textContent !== (st.suggestion || '')) $('sug').lastElementChild.textContent = st.suggestion || ''
   $('mode').textContent = MODES[mode]?.[0] || mode; $('mode').classList.toggle('danger', mode === 'bypassPermissions')
-  const cur = info(model); $('model').textContent = [cur?.value === 'default' ? cur.description.split(' · ')[0] || 'Default' : cur?.name || model || 'Default', effort && cur?.efforts?.includes(effort) ? EFFORT[effort] : '', fast && cur?.fast ? 'Fast' : ''].filter(Boolean).join(' · ')
+  const cur = info(model); $('model').textContent = [cur?.value === 'default' ? cur.description.split(' · ')[0] || 'Default' : cur?.name || model || 'Default', effort && cur?.efforts?.includes(effort) ? SHORT[effort] : '', fast && cur?.fast ? '⚡' : ''].filter(Boolean).join('·')
   $('send').disabled = !up || !has || !!pending
   $('stop').hidden = !(st.busy && st.live); $('send').hidden = !$('stop').hidden && !has
   paintWork()
@@ -1002,12 +1105,72 @@ function paint() {
 }
 // iOS does not shrink the page for its keyboard; follow the visible area instead.
 const vv = window.visualViewport
-const fit = () => { if (vv.scale > 1.01) return; document.documentElement.style.setProperty('--vh', vv.height + 'px'); scrollTo(0, 0); if (stick) bottom() }
-if (vv) { vv.addEventListener('resize', fit); fit() }
+// The keyboard is open when the visible height drops well below the tallest seen at this width (rotation resets it).
+// Second check for phones where the height never drops while the page watches (full screen): a focused text field on a touch screen with much less height than the screen.
+let tallest = 0, wide0 = 0, touch = matchMedia('(pointer:coarse)')
+const vk = navigator.virtualKeyboard
+const fit = () => { if (vv.scale > 1.01) return; const k = vk?.overlaysContent ? vk.boundingRect : null, h = k?.height > 0 ? innerHeight - k.height : vv.height; if (vv.width !== wide0) { wide0 = vv.width; tallest = 0 } tallest = Math.max(tallest, vv.height); document.documentElement.classList.toggle('kb', k?.height > 0 || vv.height < tallest - 150 || (touch.matches && /^(TEXTAREA|INPUT)$/.test(document.activeElement?.tagName) && vv.height < screen.height * 0.72)); document.documentElement.style.setProperty('--vh', h + 'px'); document.documentElement.style.setProperty('--kb', (k?.height > 0 ? k.height : 0) + 'px'); scrollTo(0, 0); if (stick) bottom(); queueMicrotask(() => { foot(); suggest() }) }
+// Chrome on Android can measure its keyboard (VirtualKeyboard API): the page then ends exactly at the keyboard's top.
+// If it reports nothing while a text field has focus, give the resizing back to the browser.
+if (vk) { vk.overlaysContent = true; vk.addEventListener('geometrychange', fit); document.addEventListener('focusin', e => { if (touch.matches && /^(TEXTAREA|INPUT)$/.test(e.target.tagName)) setTimeout(() => { if (vk.overlaysContent && document.activeElement === e.target && !vk.boundingRect.height) { vk.overlaysContent = false; fit() } }, 900) }) }
+if (vv) { vv.addEventListener('resize', fit); addEventListener('resize', fit); for (const e of ['focusin', 'focusout']) document.addEventListener(e, () => setTimeout(fit, 350)) }   // the keyboard takes a moment to open
 
-hello(); paint(); foot(); bell()
 $('log').addEventListener('click', e => { const a = e.target.closest('.md code'); if (a && !a.closest('pre') && /^[~.\w/-]*[\w-]+\.\w{1,8}(:\d+)?$/.test(a.textContent) && !getSelection().toString()) fileSheet(a.textContent.replace(/:\d+$/, ''), true) })
+window.pocketStarted = true
+// Full screen (Settings, Layout): browsers allow it only from a tap, so after opening or leaving it, the next tap enters it again.
+// The phone's picker and a full-screen request in the same tap fight, and the picker loses: leave full screen first, come back on a later tap.
+let picking = 0
+function pickFile(input) {
+  picking = Date.now(); $(input).click()
+  // Shortcut: tells you when the picker returns nothing, until the cause on the phone is known.
+  const back = () => { if (document.hidden) return; document.removeEventListener('visibilitychange', back); setTimeout(() => { if (picking && Date.now() - picking > 1500) { picking = 0; toast('No photo came back from the picker') } }, 1500) }
+  document.addEventListener('visibilitychange', back)
+}
+// Chrome shows its "swipe to exit full screen" notice on every requestFullscreen, and the photo picker ends full screen.
+// So: never when the installed app is already full screen by itself, and at most once per opening otherwise.
+let wentFull = false
+const nativeFull = () => !document.fullscreenElement && matchMedia('(display-mode: fullscreen)').matches
+function goFull() { if (Date.now() - picking < 2000) return armFull(); if (store.get('full', false) && !document.fullscreenElement && !nativeFull()) { wentFull = true; document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {}) } }
+const armFull = () => { if (store.get('full', false) && !document.fullscreenElement && !wentFull && !nativeFull()) addEventListener('click', goFull, { once: true }) }
+document.addEventListener('fullscreenchange', () => { armFull(); if (vv) for (const t of [300, 800, 2500]) setTimeout(fit, t) }); armFull()   // the full-screen notice moves the page for a moment
+// Autosuggest: grey text after what you typed. Empty box: Claude's suggested next prompt; "/…": a command; otherwise your latest
+// earlier prompt that starts the same way. Slide right on the box, or press Tab or →, to take it.
+const ghost = el('div', { id: 'ghost' }); ghost.setAttribute('aria-hidden', 'true'); T.before(ghost)
+let prompts = store.get('prompts', []), ghostText = '', slide = null
+const loadPrompts = () => req('prompts').then(p => { prompts = p; store.set('prompts', p) }, () => {})
+function suggest() {
+  const v = T.value; let g = ''
+  if (document.activeElement === T && T.selectionStart === v.length && T.selectionEnd === v.length) {
+    if (/^\/[\w:.-]*$/.test(v)) { const f = v.slice(1).toLowerCase(), c = commands.find(c => c.name.toLowerCase().startsWith(f)); g = c ? c.name.slice(f.length) + ' ' : '' }
+    else if (v.trim().length >= 2) { const lv = v.toLowerCase(), p = prompts.find(p => p.length > v.length && p.toLowerCase().startsWith(lv)); g = p ? p.slice(v.length) : '' }
+  }
+  ghostText = g; ghost.hidden = !g; if (!g) return
+  const cs = getComputedStyle(T)
+  Object.assign(ghost.style, { top: T.offsetTop + 'px', left: T.offsetLeft + 'px', width: T.offsetWidth + 'px', height: T.offsetHeight + 'px', font: cs.font, padding: cs.padding, letterSpacing: cs.letterSpacing })
+  ghost.replaceChildren(el('span', { textContent: v }), el('i', { textContent: g })); ghost.scrollTop = T.scrollTop
+}
+function takeGhost() { if (ghostText) put(T.value + ghostText) }
+T.addEventListener('focus', suggest); T.addEventListener('blur', () => { ghost.hidden = true }); T.addEventListener('scroll', () => { ghost.scrollTop = T.scrollTop })
+document.addEventListener('selectionchange', () => { if (document.activeElement === T) suggest() })
+T.addEventListener('pointerdown', e => { slide = e.pointerType === 'touch' ? { x: e.clientX, y: e.clientY } : null })
+T.addEventListener('pointerup', e => { if (slide && ghostText && e.clientX - slide.x > 50 && Math.abs(e.clientY - slide.y) < 40) takeGhost(); slide = null })
+// Context chip in the message box: how full this chat's context is. Read when a chat opens and each time Claude finishes; tap for the breakdown.
+let ctxFor = null
+// Live chats and VS Code chats report the tokens of their last request (st.used); the size of the window comes from Claude Code once per chat.
+const maxKey = () => 'ctxmax.' + (st.last?.model || id)   // the window size belongs to the model
+const ctxNow = () => { const max = st.max || (id ? store.get(maxKey(), 0) : 0); return st.used && max ? { used: st.used, max, percent: 100 * st.used / max } : null }
+function ctxChip() {
+  const c = $('ctx'), now = ctxNow(), v = now ? now.percent : st.percent ?? (id ? store.get('ctx.' + id, null) : null)
+  c.hidden = !id; c.textContent = v == null ? 'Context' : Math.round(v) + '%'; c.classList.toggle('danger', v >= 80)
+  if (!id || !up || st.max || ctxFor === id || (st.busy && st.live) || (now && !st.live)) return
+  ctxFor = id; const chat = id, key = maxKey()
+  req('context', { id: chat, model: st.last?.model }).then(r => { store.set(key, r.max); store.set('ctx.' + chat, r.percent); if (chat === id) ctxChip() }, () => {})
+}
+$('ctx').onclick = contextSheet
+
+// Start last, so every function and value above is defined.
+if (vv) fit()
+hello(); paint(); foot(); bell(); useTile(); if (roomy.matches) tiles()
 const h = location.hash.slice(1); if (h) openChat(h, false); else { T.value = store.get('draft.new', ''); grow(); paint() }
 connect()
 if (wide.matches && filesPos() !== 'popup' && store.get('filesOpen', false)) { const go = setInterval(() => { if (up) { clearInterval(go); openFiles() } }, 100) }
-window.pocketStarted = true

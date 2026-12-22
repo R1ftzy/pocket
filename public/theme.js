@@ -30,10 +30,10 @@
   const GLASS = { alpha: 50, blur: 28, sat: 200, rim: 8, radius: 22 }
   const BG = { kind: 'theme', color: '#101014', glows: ['#00c7be', '#5856d6', '#ff2d55'], dim: 35, blur: 0, name: '' }
   const UI = 'system-ui,-apple-system,Roboto,sans-serif', SERIF = 'ui-serif,"Iowan Old Style","Noto Serif",Georgia,serif', MONO = 'ui-monospace,"Roboto Mono",Menlo,monospace'
-  const LOCAL = { Inter: 'Inter', Manrope: 'Manrope', 'Space Grotesk': 'Grotesk', Newsreader: 'News', 'JetBrains Mono': 'Jet' }    // shipped with Pocket
+  const LOCAL = { Inter: 'Inter', Manrope: 'Manrope', 'Space Grotesk': 'Grotesk', Newsreader: 'News', 'JetBrains Mono': 'Jet', 'Cascadia Mono': 'Cascadia' }    // shipped with Pocket
   const GOOGLE = ['Inter', 'Manrope', 'Space Grotesk', 'Newsreader', 'Geist', 'Roboto', 'Poppins', 'Montserrat', 'DM Sans', 'Outfit', 'Plus Jakarta Sans', 'Figtree', 'Urbanist', 'Sora', 'Lexend', 'Bricolage Grotesque',
     'Rubik', 'Nunito', 'Work Sans', 'Lato', 'Open Sans', 'Syne', 'Lora', 'Merriweather', 'Fraunces', 'Source Serif 4', 'Literata', 'EB Garamond', 'Atkinson Hyperlegible', 'Pixelify Sans', 'Comfortaa']
-  const GOOGLE_CODE = ['JetBrains Mono', 'Fira Code', 'Source Code Pro', 'IBM Plex Mono', 'Space Mono', 'Roboto Mono', 'Inconsolata', 'Geist Mono', 'DM Mono']
+  const GOOGLE_CODE = ['Cascadia Mono', 'JetBrains Mono', 'Cascadia Code', 'Victor Mono', 'Martian Mono', 'Red Hat Mono', 'Ubuntu Mono', 'Fragment Mono', 'Intel One Mono', 'Azeret Mono', 'Sometype Mono', 'Spline Sans Mono', 'Reddit Mono', 'Chivo Mono', 'Kode Mono', 'Noto Sans Mono', 'Cousine', 'Anonymous Pro', 'Overpass Mono', 'Courier Prime', 'Share Tech Mono', 'Sono', 'Fira Code', 'Source Code Pro', 'IBM Plex Mono', 'Space Mono', 'Roboto Mono', 'Inconsolata', 'Geist Mono', 'DM Mono']
   const sys = matchMedia('(prefers-color-scheme: dark)'), less = matchMedia('(prefers-reduced-motion:reduce)')
   const mix = (c, n, b) => `color-mix(in oklab,${c} ${n}%,${b})`
   const lum = c => { const n = parseInt(c.slice(1), 16), f = v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4 }; return .2126 * f(n >> 16) + .7152 * f(n >> 8 & 255) + .0722 * f(n & 255) }
@@ -146,7 +146,7 @@
     for (const k of VARS) r.style.removeProperty(k)
     for (const k in v) r.style.setProperty(k, v[k])
     r.dataset.theme = p.oled ? 'oled' : p.dark ? 'dark' : 'light'; r.dataset.style = p.glass ? 'r1ytm' : 'claude'
-    r.classList.toggle('focus', get('focus', false)); r.classList.toggle('still', still()); r.classList.toggle('centre', get('centre', false)); r.classList.toggle('slim', get('slim', false)); r.dataset.sbar = ['shadow', 'glass', 'clear'].includes(get('sbar', 'shadow')) ? get('sbar', 'shadow') : 'shadow'; r.classList.toggle('nopin', get('pinPrompt', true) === false)
+    r.classList.toggle('focus', get('focus', false)); r.classList.toggle('still', still()); r.classList.toggle('centre', get('centre', false)); r.classList.toggle('slim', get('slim', false)); r.classList.toggle('compact', get('compact', false)); r.classList.toggle('camrow', get('camrow', true)); r.dataset.sbar = ['shadow', 'glass', 'clear'].includes(get('sbar', 'shadow')) ? get('sbar', 'shadow') : 'shadow'; r.classList.toggle('nopin', get('pinPrompt', true) === false)
     // Android colours its status bar (tab or installed app) with this colour; it cannot be see-through, so Shadow makes it a darker band.
     const bar = p.oled ? '#000000' : ok(p.base) ? p.base : p.dark ? '#262624' : '#faf9f5', dark = (h, f) => '#' + [1, 3, 5].map(k => Math.round(parseInt(h.slice(k, k + 2), 16) * f).toString(16).padStart(2, '0')).join('')
     document.querySelector('meta[name=theme-color]').content = r.dataset.sbar === 'shadow' && /^#[0-9a-f]{6}$/i.test(bar) ? dark(bar, .62) : bar

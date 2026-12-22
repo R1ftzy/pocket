@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { addTokens } from './items.mjs'
 import { query, getSessionInfo, getSessionMessages, getSubagentMessages, forkSession, archiveSession, unarchiveSession, deleteSession } from '@anthropic-ai/claude-agent-sdk'
 
 const HOME = os.homedir()
@@ -24,6 +25,7 @@ cleanUploads(); setInterval(cleanUploads, 864e5).unref()
 
 // ---------- small saved state: unread marks and bookmarks ----------
 const FILE = path.join(STATE, 'state.json')
+const tokenFiles = new Map(), tokenDays = {}
 export const saved = { unread: {}, marks: {} }
 try { Object.assign(saved, JSON.parse(fs.readFileSync(FILE, 'utf8'))) } catch (e) { if (e.code !== 'ENOENT') console.warn('state.json could not be read:', e.message) }
 export function save() { fs.mkdirSync(STATE, { recursive: true, mode: 0o700 }); fs.writeFileSync(FILE + '.tmp', JSON.stringify(saved), { mode: 0o600 }); fs.renameSync(FILE + '.tmp', FILE) }
@@ -52,13 +54,14 @@ export async function download(req, res) {
 
 export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, history, openElsewhere, pushList, probe }) {
   const need = id => { if (!UUID.test(id)) throw new Error('Open a chat first'); return id }
+  let promptsAt = null
   const cwdOf = async id => lives.get(id)?.cwd || (await getSessionInfo(id))?.cwd || HOME
 
   // Use the running chat, or a short-lived Claude Code that reads the chat and saves nothing.
-  async function withQuery({ id, cwd }, fn) {
+  async function withQuery({ id, cwd, model }, fn) {
     const l = id && lives.get(id); if (l) return fn(l.q, true)
     let end
-    const q = query({ prompt: (async function* () { await new Promise(r => { end = r }) })(), options: { ...COMMON, cwd: id ? await cwdOf(need(id)) : checkDir(cwd), env: cleanEnv(), persistSession: false, enableFileCheckpointing: true, ...(id ? { resume: id } : {}) } })
+    const q = query({ prompt: (async function* () { await new Promise(r => { end = r }) })(), options: { ...COMMON, cwd: id ? await cwdOf(need(id)) : checkDir(cwd), env: cleanEnv(), persistSession: false, enableFileCheckpointing: true, ...(id ? { resume: id } : {}), ...(typeof model === 'string' && model ? { model } : {}) } })   // the chat's own model sets the window size
     ;(async () => { try { for await (const _ of q); } catch {} })()
     let timer
     try { return await Promise.race([fn(q, false), new Promise((_, no) => { timer = setTimeout(() => no(new Error('Claude Code did not answer')), 40e3) })]) }
@@ -154,6 +157,56 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
 
     // ---------- this chat ----------
     async context(a) { return withQuery(a, async q => { const c = await q.getContextUsage(); return { total: c.totalTokens, max: c.maxTokens, percent: c.percentage, auto: c.isAutoCompactEnabled ? c.autoCompactThreshold : null, parts: c.categories.filter(x => x.kind === 'used' && x.tokens).map(x => ({ name: x.name, tokens: x.tokens })) } }) },
+    // Your earlier prompts, newest first, from the 60 latest chats: the message box's autosuggest. Rebuilt at most every 10 minutes.
+    async prompts() {
+      if (promptsAt && Date.now() - promptsAt.at < 10 * 60e3) return promptsAt.list
+      const root = path.join(CONFIG, 'projects'), files = []
+      for (const d of await fsp.readdir(root).catch(() => [])) for (const f of await fsp.readdir(path.join(root, d)).catch(() => [])) if (f.endsWith('.jsonl')) { const p = path.join(root, d, f); files.push([p, (await fsp.stat(p)).mtimeMs]) }
+      files.sort((a, b) => b[1] - a[1])
+      // -M skips long lines (pictures, pasted files): they are not prompts worth suggesting.
+      const { out } = await run('rg', ['--no-filename', '-N', '-M', '6000', '-F', '"type":"user"', '--', ...files.slice(0, 60).map(f => f[0])])
+      const list = []
+      for (const l of out.split('\n')) {
+        let m; try { m = JSON.parse(l) } catch { continue }
+        if (m.isMeta || m.isSidechain || m.isCompactSummary) continue
+        const c = m.message?.content, t = (typeof c === 'string' ? c : Array.isArray(c) && !c.some(b => b.type === 'tool_result') ? c.filter(b => b.type === 'text').map(b => b.text).join('\n') : '').replace(/<pasted_content\b[\s\S]*?<\/pasted_content>/g, '').trim()   // pasted blocks are not something you type again
+        if (t.length >= 4 && t.length <= 2000 && !/^[<[]/.test(t)) list.push([Date.parse(m.timestamp) || 0, t.slice(0, 600)])
+      }
+      const seen = new Set(), r = list.sort((a, b) => b[0] - a[0]).map(x => x[1]).filter(t => !seen.has(t) && seen.add(t)).slice(0, 1500)
+      promptsAt = { at: Date.now(), list: r }; return r
+    },
+    // Server monitor, like htop: CPU per core and memory from /proc, processes from top's second (instant) frame.
+    async top() {
+      const cpu = () => fs.readFileSync('/proc/stat', 'utf8').split('\n').filter(l => /^cpu\d* /.test(l)).map(l => { const v = l.trim().split(/\s+/).slice(1).map(Number); return [v[3] + v[4], v.reduce((x, y) => x + y, 0)] })
+      const a = cpu(), { out } = await run('top', ['-bn2', '-d0.5', '-w512', '-c', '-o', '%CPU']), b = cpu()
+      const cpus = b.map(([idle, all], i) => { const d = all - a[i][1]; return d > 0 ? Math.max(0, Math.min(100, 100 * (1 - (idle - a[i][0]) / d))) : 0 })
+      const mem = Object.fromEntries(fs.readFileSync('/proc/meminfo', 'utf8').split('\n').filter(Boolean).map(l => [l.split(':')[0], parseInt(l.split(':')[1]) * 1024]))
+      const frame = out.slice(out.lastIndexOf('top - ')).split('\n'), h = frame.findIndex(l => /^\s*PID\s+USER/.test(l))
+      const procs = frame.slice(h + 1).filter(l => l.trim()).map(l => { const f = l.trim().split(/\s+/); return { pid: f[0], user: f[1], res: f[5], cpu: +f[8], mem: +f[9], time: f[10], cmd: f.slice(11).join(' ') } })
+        .filter(p => !p.cmd.startsWith('top -bn2 -d0.5')).slice(0, 40)
+      return { cpu: cpus[0], cores: cpus.slice(1), load: fs.readFileSync('/proc/loadavg', 'utf8').split(' ').slice(0, 3), up: +fs.readFileSync('/proc/uptime', 'utf8').split(' ')[0],
+        mem: { total: mem.MemTotal, used: mem.MemTotal - mem.MemAvailable }, swap: { total: mem.SwapTotal, used: mem.SwapTotal - mem.SwapFree }, tasks: (frame[1] || '').replace(/^Tasks:\s*/, ''), procs }
+    },
+    // Tokens used per day over all chats, read from the transcripts. Only new bytes are read on each call.
+    async tokens() {
+      const root = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'), 'projects'), since = Date.now() - 8 * 864e5
+      for (const f of await fsp.readdir(root, { recursive: true }).catch(() => [])) {
+        if (!f.endsWith('.jsonl')) continue
+        const full = path.join(root, f); let st; try { st = await fsp.stat(full) } catch { continue }
+        const t = tokenFiles.get(full) || { pos: 0, seen: { last: null } }
+        if (st.mtimeMs < since || st.size <= t.pos) continue
+        const fh = await fsp.open(full, 'r')
+        try {
+          for (let left = st.size - t.pos; left > 0;) {      // 16 MB at a time: transcripts reach hundreds of MB
+            const buf = Buffer.alloc(Math.min(left, 16 << 20)); await fh.read(buf, 0, buf.length, t.pos)
+            const end = buf.lastIndexOf(10) + 1; if (!end) break      // a line longer than 16 MB, or one still being written
+            addTokens(buf.subarray(0, end).toString('utf8'), t.seen, tokenDays); t.pos += end; left = st.size - t.pos
+          }
+        } finally { await fh.close() }
+        tokenFiles.set(full, t)
+      }
+      return Object.entries(tokenDays).sort().slice(-7).map(([day, x]) => ({ day, ...x }))
+    },
     async usage(a) {
       return withQuery(a, async (q, live) => {
         const [u, acc, init] = await Promise.all([q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), q.accountInfo(), q.initializationResult()])

@@ -5,13 +5,15 @@
   "description": "A phone-friendly web front end for Claude Code on your own machine",
   "main": "server.mjs",
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.353",
+    "@fontsource-variable/cascadia-mono": "^5.3.1",
     "@fontsource-variable/inter": "^5.3.2",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@fontsource-variable/manrope": "^5.3.2",
