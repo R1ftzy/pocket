@@ -106,12 +106,12 @@ These are the hard parts on Android Chrome.
 
 ### Full screen
 
-- The manifest asks for `"display": "standalone"`, so the status bar stays and Settings → Phone → Status bar styles it. If you set `"display": "fullscreen"` in `public/manifest.json` and install the app again, Android hides the status bar with no notice.
+- The installed app asks for full screen in its manifest (`"display": "fullscreen"`). Android then hides the status bar with no notice.
 - Settings → Full screen also uses the browser's full-screen API (`requestFullscreen`). Chrome shows "Drag from top and swipe from the left or right edge to exit full screen" **each** time the API is used. The photo picker also ends full screen. So Pocket:
   - never uses the API when the app is already full screen by itself (`display-mode: fullscreen`);
   - in all other cases, uses it at most once each time Pocket opens, on your first tap;
   - waits 2 seconds after a picker closes before it does anything.
-- If the status bar comes back after you add a photo, the picker ended full screen. Only the manifest setting above prevents this. Settings → Full screen tells you which mode you have.
+- If the status bar comes back after you add a photo, your installed app is from before the manifest asked for full screen. Remove Pocket from the home screen and install it again. Settings → Full screen tells you which mode you have.
 - **Top bar in the camera row**: in full screen, the top bar sits level with the front camera.
 
 ## Settings
@@ -123,9 +123,9 @@ Settings are at the bottom of the chat list, and each browser keeps its own. Pic
 | Themes | Design (Claude or r1ytm), colour themes, your own colours, Pure black (OLED) |
 | Glass, Fonts, Background | Glass effect (r1ytm design only), fonts (from the box or Google, through the box), background picture |
 | Files | Where Files opens · hidden files |
-| Sizes | Text, code, interface and chat width |
-| Phone | Status bar: shadow, glass or clear |
-| Screen | Full screen · Compact (smaller text, tighter edges; off by default) · Top bar in the camera row |
+| Sizes | Text, code, interface and chat width. Normal keeps the default sizes |
+| Phone | Status bar: clear (default), shadow or glass. It shows only when Pocket is not full screen |
+| Screen | Full screen · Compact (smaller text, tighter edges; on by default) · Top bar in the camera row |
 | Chat | Hide the chat list (laptop) · Always centre the message bar · Keep the prompt in view · Animations · Focus view |
 | Model | Match VS Code (new chats use the model and effort from `~/.claude/settings.json`) |
 | Tell me when | Notification choices |

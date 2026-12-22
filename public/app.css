@@ -2,7 +2,7 @@
 @font-face{font-family:Manrope;src:url(fonts/manrope.woff2);font-weight:200 800;font-display:swap}@font-face{font-family:Grotesk;src:url(fonts/grotesk.woff2);font-weight:300 700;font-display:swap}
 @font-face{font-family:News;src:url(fonts/news.woff2);font-weight:200 800;font-display:swap}@font-face{font-family:News;src:url(fonts/news-i.woff2);font-weight:200 800;font-style:italic;font-display:swap}@font-face{font-family:Jet;src:url(fonts/jet.woff2);font-weight:100 800;font-display:swap}@font-face{font-family:Cascadia;src:url(fonts/cascadia.woff2);font-weight:200 700;font-display:swap}@font-face{font-family:Cascadia;src:url(fonts/cascadia-i.woff2);font-weight:200 700;font-style:italic;font-display:swap}
 :root{--ease:cubic-bezier(.2,.8,.2,1);--pop:var(--bg);--R:20px;color-scheme:light dark;--bg:#faf9f5;--side:#f2f0e8;--card:#fff;--ink:#1f1e1c;--dim:#6b6962;--line:#dedbd0;--user:#ece9de;--acc:#b9522f;--on:#fff;--red:#a8322b;--rb:#fbe9e6;--gb:#e6f2e4;--green:#2c6b34;--r:16px;--s:10px;
---serif:ui-serif,"Iowan Old Style","Noto Serif",Georgia,serif;--sans:system-ui,-apple-system,Roboto,sans-serif;--mono:ui-monospace,"Roboto Mono",Menlo,monospace}
+--serif:ui-serif,"Iowan Old Style","Noto Serif",Georgia,serif;--sans:system-ui,-apple-system,Roboto,sans-serif;--mono:Cascadia,ui-monospace,"Roboto Mono",Menlo,monospace}
 :root[data-theme=dark],:root[data-theme=oled]{--bg:#262624;--side:#1f1e1d;--card:#30302e;--ink:#f3f1ea;--dim:#aaa79c;--line:#45443f;--user:#171716;--acc:#d97a55;--on:#1d1512;--red:#f0958c;--rb:#472824;--gb:#24391f;--green:#a2d39b}
 :root[data-theme=oled]{--bg:#000;--side:#000;--card:#0f0f0e;--user:#1b1b19;--line:#2e2d2a}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark],:root[data-theme=oled]{color-scheme:dark}
@@ -27,7 +27,7 @@ header{display:flex;align-items:center;gap:4px;padding:calc(var(--top) + 4px) 8p
 .user{background:var(--user);border-radius:var(--r);padding:10px 14px;margin:18px 0 18px auto;width:fit-content;max-width:86%;white-space:pre-wrap;overflow-wrap:anywhere}
 .user small{display:block;color:var(--dim)}
 .user.long{max-height:260px;overflow:hidden;-webkit-mask:linear-gradient(#000 75%,transparent)}
-.md{font:calc(17px*var(--tz,1))/1.6 var(--serif);overflow-wrap:anywhere;margin:12px 0}
+.md{font:calc(15px*var(--tz,1))/1.6 var(--serif);overflow-wrap:anywhere;margin:12px 0}
 .md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
 .md h1,.md h2,.md h3,.md h4{font-size:1.1em;line-height:1.3;margin:1.3em 0 .4em}.md h1{font-size:1.3em}.md h2{font-size:1.2em}
 .md p,.md ul,.md ol{margin:.7em 0}.md ul,.md ol{padding-left:1.4em}.md li{margin:.25em 0}
@@ -218,7 +218,7 @@ dialog::backdrop{opacity:0;transition:opacity .3s,display .3s allow-discrete,ove
 /* background layer of the r1ytm style */
 #bg{display:none}[data-style=r1ytm] #bg{display:block;position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
 #bg i{position:absolute;inset:0}#bg .glow{opacity:.5;filter:saturate(.9) brightness(.62)}#bg .img{background:center/cover no-repeat}#bg .dim{background:#000;transition:opacity .3s}
-/* settings: the r1ytm panel, a side list of pages on wide screens */
+/* settings: r1ytm and r1e9's panel, a side list of pages on wide screens */
 #set{max-width:880px;width:calc(100% - 24px);height:min(680px,calc(100dvh/var(--uz,1) - 24px));max-height:none;overflow:hidden;margin:auto;border-radius:var(--R);border:1px solid var(--line);box-shadow:0 24px 70px rgb(0 0 0/.42),0 2px 8px rgb(0 0 0/.2)}
 #setin{display:grid;grid-template:auto minmax(0,1fr) auto/200px minmax(0,1fr);height:100%;padding:0}
 .shead{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:12px 12px 12px 20px;border-bottom:1px solid var(--line)}.shead>svg{width:26px;height:26px;color:var(--acc)}.ttl{flex:1;font-weight:700;font-size:17px;line-height:1.2}.ttl small{display:block;font-weight:400;font-size:12.5px;color:var(--dim);margin-top:2px}.shead .ic{color:var(--dim)}
@@ -321,7 +321,7 @@ main>header.chat{display:flex}main>header.chat>#title{flex:1;text-align:left;pad
 .turn>.user.stuck{--cut:calc(20px + 3em);cursor:pointer}.turn>.user.stuck.open{--cut:calc(var(--full,4000px) + 14px)}
 
 /* sizes: prompts follow the text size; the box keeps 16px at least so phones do not zoom in on it */
-.user{font-size:calc(16px*var(--tz,1))}#text{font-size:max(16px,calc(16px*var(--tz,1)))}
+.user{font-size:calc(1em*var(--tz,1))}#text{font-size:max(16px,calc(16px*var(--tz,1)))}
 
 /* status bar on phones: the page runs under it (iPhone Home Screen app); this layer keeps the clock readable */
 #sbar{position:fixed;inset:0 0 auto;height:calc(env(safe-area-inset-top)*1.6);z-index:20;pointer-events:none;transition:background .3s}
@@ -334,7 +334,7 @@ main>header.chat{display:flex}main>header.chat>#title{flex:1;text-align:left;pad
 /* Installed full-screen app: the top bar uses the row beside the front camera instead of starting below it. */
 @media (display-mode:fullscreen){html.camrow{--top:2px}}html.camrow:fullscreen{--top:2px}
 /* Compact: smaller text and tighter edges, for more on a phone screen. */
-html.compact{--g:8px;--i:8px}html.compact body{font-size:14.5px}html.compact .md{font-size:14px;margin:8px 0}html.compact pre{font-size:12px}html.compact .user{padding:8px 12px;margin:12px 0 12px auto}html.compact .when{margin:-8px 4px 16px}
+html.compact{--g:8px;--i:8px}html.compact body{font-size:14.5px}html.compact .md{font-size:calc(14px*var(--tz,1));margin:8px 0}html.compact pre{font-size:calc(12px*var(--cz,1))}html.compact .user{padding:8px 12px;margin:12px 0 12px auto}html.compact .when{margin:-8px 4px 16px}
 .photos{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.user>.photos:first-child{margin-top:0}.photos img,.photos .ph{width:92px;height:92px;object-fit:cover;border-radius:10px;background:var(--line);cursor:zoom-in;display:block}img.full{display:block;width:100%;height:auto;border-radius:12px}
 #termd{width:min(100vw,900px);max-width:100vw;height:calc(88dvh/var(--uz,1));max-height:calc(88dvh/var(--uz,1));margin:auto auto 0;padding:0;border:0;border-radius:var(--R) var(--R) 0 0;background:var(--card);color:var(--ink);display:none;flex-direction:column}#termd[open]{display:flex}#termd .th{display:flex;align-items:center;gap:8px;padding:8px 8px 8px var(--i)}#termd .th b{flex:1}#termf{flex:1;width:100%;border:0;background:#000}#termd p{padding:var(--i);color:var(--dim)}#termd::backdrop{background:rgb(0 0 0/.5)}
 details>summary>b{flex-shrink:1;min-width:min-content}

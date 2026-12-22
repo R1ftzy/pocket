@@ -29,7 +29,7 @@
   const SIZES = { text: { s: '.94', m: '1', l: '1.15', x: '1.3' }, code: { s: '.9', m: '1', l: '1.15', x: '1.3' }, ui: { s: '.9', m: '1', l: '1.15', x: '1.3' }, width: { n: '680px', m: '820px', w: '1040px', f: '2400px' } }
   const GLASS = { alpha: 50, blur: 28, sat: 200, rim: 8, radius: 22 }
   const BG = { kind: 'theme', color: '#101014', glows: ['#00c7be', '#5856d6', '#ff2d55'], dim: 35, blur: 0, name: '' }
-  const UI = 'system-ui,-apple-system,Roboto,sans-serif', SERIF = 'ui-serif,"Iowan Old Style","Noto Serif",Georgia,serif', MONO = 'ui-monospace,"Roboto Mono",Menlo,monospace'
+  const UI = 'system-ui,-apple-system,Roboto,sans-serif', MONO = 'Cascadia,ui-monospace,"Roboto Mono",Menlo,monospace'
   const LOCAL = { Inter: 'Inter', Manrope: 'Manrope', 'Space Grotesk': 'Grotesk', Newsreader: 'News', 'JetBrains Mono': 'Jet', 'Cascadia Mono': 'Cascadia' }    // shipped with Pocket
   const GOOGLE = ['Inter', 'Manrope', 'Space Grotesk', 'Newsreader', 'Geist', 'Roboto', 'Poppins', 'Montserrat', 'DM Sans', 'Outfit', 'Plus Jakarta Sans', 'Figtree', 'Urbanist', 'Sora', 'Lexend', 'Bricolage Grotesque',
     'Rubik', 'Nunito', 'Work Sans', 'Lato', 'Open Sans', 'Syne', 'Lora', 'Merriweather', 'Fraunces', 'Source Serif 4', 'Literata', 'EB Garamond', 'Atkinson Hyperlegible', 'Pixelify Sans', 'Comfortaa']
@@ -72,7 +72,7 @@
   const status = { ui: '', read: '', code: '' }, links = {}, faces = {}
   const tell = () => dispatchEvent(new Event('pocket-look'))
   const installed = n => { const c = document.createElement('canvas').getContext('2d'), t = 'mmmmmmmmmlli1WQ@#&'; return ['monospace', 'serif', 'sans-serif'].some(b => { c.font = `72px ${b}`; const w = c.measureText(t).width; c.font = `72px "${n}", ${b}`; return c.measureText(t).width !== w }) }
-  const fontDefaults = glass => ({ ui: glass ? 'Inter,' + UI : UI, read: glass ? 'Inter,' + UI : SERIF, code: MONO })
+  const fontDefaults = glass => ({ ui: MONO, read: UI, code: MONO })
   function family(slot, f, def) {
     const name = String(f?.name || '').replace(/["\\]/g, '').trim()
     if (links[slot] && (f?.kind !== 'google' || links[slot].dataset.name !== name)) { links[slot].remove(); delete links[slot] }
@@ -146,7 +146,7 @@
     for (const k of VARS) r.style.removeProperty(k)
     for (const k in v) r.style.setProperty(k, v[k])
     r.dataset.theme = p.oled ? 'oled' : p.dark ? 'dark' : 'light'; r.dataset.style = p.glass ? 'r1ytm' : 'claude'
-    r.classList.toggle('focus', get('focus', false)); r.classList.toggle('still', still()); r.classList.toggle('centre', get('centre', false)); r.classList.toggle('slim', get('slim', false)); r.classList.toggle('compact', get('compact', false)); r.classList.toggle('camrow', get('camrow', true)); r.dataset.sbar = ['shadow', 'glass', 'clear'].includes(get('sbar', 'shadow')) ? get('sbar', 'shadow') : 'shadow'; r.classList.toggle('nopin', get('pinPrompt', true) === false)
+    r.classList.toggle('focus', get('focus', false)); r.classList.toggle('still', still()); r.classList.toggle('centre', get('centre', false)); r.classList.toggle('slim', get('slim', false)); r.classList.toggle('compact', get('compact', true)); r.classList.toggle('camrow', get('camrow', true)); r.dataset.sbar = ['shadow', 'glass', 'clear'].includes(get('sbar', 'clear')) ? get('sbar', 'clear') : 'shadow'; r.classList.toggle('nopin', get('pinPrompt', false) === false)
     // Android colours its status bar (tab or installed app) with this colour; it cannot be see-through, so Shadow makes it a darker band.
     const bar = p.oled ? '#000000' : ok(p.base) ? p.base : p.dark ? '#262624' : '#faf9f5', dark = (h, f) => '#' + [1, 3, 5].map(k => Math.round(parseInt(h.slice(k, k + 2), 16) * f).toString(16).padStart(2, '0')).join('')
     document.querySelector('meta[name=theme-color]').content = r.dataset.sbar === 'shadow' && /^#[0-9a-f]{6}$/i.test(bar) ? dark(bar, .62) : bar

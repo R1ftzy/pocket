@@ -11,7 +11,7 @@ const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.crea
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('pocket.' + k)) ?? d } catch { return d } }, set: (k, v) => { try { localStorage.setItem('pocket.' + k, JSON.stringify(v)) } catch {} } }
 const MODES = { default: ['Ask first', 'Claude asks before edits and commands'], acceptEdits: ['Accept edits', 'Edits files freely, asks before other commands'], plan: ['Plan', 'Reads and plans, changes nothing'], auto: ['Auto', 'Claude runs most things, with a safety check on each'], bypassPermissions: ['Bypass', 'Runs everything without asking, this chat only'] }
 
-let ws, up = false, list = [], models = store.get('models', []), id = null, cwd = store.get('cwd', '~'), st = {}, commands = [], asks = [], where = null
+let ws, up = false, list = [], models = store.get('models', []), id = null, cwd = store.get('cwd', '~/sync'), st = {}, commands = [], asks = [], where = null
 let mode = store.get('mode', 'default'), model = store.get('model', ''), effort = store.get('effort', ''), fast = store.get('fast', false), think = store.get('think', true), marks = [], files = [], showOld = false, inText = null, pics = [], tools = new Map(), partial = null, liveEl = null, loaded = 0, pending = null, n = 0, stick = true, title = ''
 
 // ---------- connection ----------
@@ -324,7 +324,7 @@ function openChat(to, push = true) {
   $('text').value = store.get('draft.' + to, ''); grow(); tx({ t: 'open', id: to }); loadMarks(); drawList(); paint()
 }
 function newChat(push = true) {
-  reset(); id = null; title = ''; cwd = store.get('cwd', '~'); picks(); matchVs(); tx({ t: 'leave' }); probe(); side(false)
+  reset(); id = null; title = ''; cwd = store.get('cwd', '~/sync'); picks(); matchVs(); tx({ t: 'leave' }); probe(); side(false)
   if (push && location.hash) history.pushState({}, '', location.pathname)
   $('text').value = store.get('draft.new', ''); grow(); hello(); drawList(); paint()
 }
@@ -494,7 +494,7 @@ function alerts() {
 }
 $('bell').onclick = () => settings('alerts')
 
-// ---------- settings, in the layout of the r1ytm extension ----------
+// ---------- settings, in the layout of r1ytm and r1e9 ----------
 const h3 = t => el('h3', { textContent: t })
 const card = (...k) => el('div', { className: 'card' }, ...k.filter(Boolean))
 const line = (t, d, ...c) => el('div', { className: 'line' }, el('span', { className: 'lbl' }, t, d ? el('small', { textContent: d }) : null), ...c.filter(Boolean))
@@ -610,9 +610,9 @@ function layoutPage() {
       line('Code', 'Code blocks and commands', segment('Code size', [['s', 'Small'], ['m', 'Normal'], ['l', 'Large'], ['x', 'Huge']], () => store.get('codeSize', 'm'), v => set('codeSize', v))),
       line('Interface', 'Buttons, lists and menus: the whole app', segment('Interface size', [['s', 'Small'], ['m', 'Normal'], ['l', 'Large'], ['x', 'Huge']], () => store.get('uiSize', 'm'), v => { set('uiSize', v); fit() })),
       line('Chat width', 'Wider shows more on a big screen', segment('Chat width', [['n', 'Narrow'], ['m', 'Normal'], ['w', 'Wide'], ['f', 'Full']], () => store.get('chatWidth', 'm'), v => set('chatWidth', v)))),
-    h3('Phone'), card(line('Status bar', 'Behind the clock and battery. iPhone (app from the Home Screen): a shade or frosted glass over the page. Android: Shadow makes the bar a darker band, Glass and Clear match the page', segment('Status bar', [['shadow', 'Shadow'], ['glass', 'Glass'], ['clear', 'Clear']], () => store.get('sbar', 'shadow'), v => set('sbar', v)))),
-    h3('Screen'), card(flip('Full screen', matchMedia('(display-mode: fullscreen)').matches && !document.fullscreenElement ? 'The installed app is already full screen, so this does nothing here' : 'Hides the notification bar from your first tap after Pocket opens. Adding a photo brings the bar back. For full screen with no notice, remove Pocket from the home screen and install it again', () => store.get('full', false), v => { store.set('full', v); v ? goFull() : document.fullscreenElement && document.exitFullscreen().catch(() => {}) }), flip('Compact', 'Smaller text and tighter edges, so more fits on the screen', () => store.get('compact', false), v => set('compact', v)), flip('Top bar in the camera row', 'In the installed app (full screen), the top bar sits level with the front camera', () => store.get('camrow', true), v => set('camrow', v))),
-    h3('Chat'), card(flip('Hide the chat list', 'On a laptop. Ctrl+B does the same', () => store.get('slim', false), v => set('slim', v)), flip('Always centre the message bar', 'Keeps it in the middle of the screen when sidebars are open', () => store.get('centre', false), v => set('centre', v)), flip('Keep the prompt in view', 'The prompt being answered stays at the top while you scroll', () => store.get('pinPrompt', true), v => { set('pinPrompt', v); pin() }), flip('Focus view', 'Hide thinking and tool steps', () => store.get('focus', false), v => set('focus', v)),
+    h3('Phone'), card(line('Status bar', 'Behind the clock and battery. iPhone (app from the Home Screen): a shade or frosted glass over the page. Android: Shadow makes the bar a darker band, Glass and Clear match the page', segment('Status bar', [['shadow', 'Shadow'], ['glass', 'Glass'], ['clear', 'Clear']], () => store.get('sbar', 'clear'), v => set('sbar', v)))),
+    h3('Screen'), card(flip('Full screen', matchMedia('(display-mode: fullscreen)').matches && !document.fullscreenElement ? 'The installed app is already full screen, so this does nothing here' : 'Hides the notification bar from your first tap after Pocket opens. Adding a photo brings the bar back. For full screen with no notice, remove Pocket from the home screen and install it again', () => store.get('full', false), v => { store.set('full', v); v ? goFull() : document.fullscreenElement && document.exitFullscreen().catch(() => {}) }), flip('Compact', 'Smaller text and tighter edges, so more fits on the screen', () => store.get('compact', true), v => set('compact', v)), flip('Top bar in the camera row', 'In the installed app (full screen), the top bar sits level with the front camera', () => store.get('camrow', true), v => set('camrow', v))),
+    h3('Chat'), card(flip('Hide the chat list', 'On a laptop. Ctrl+B does the same', () => store.get('slim', false), v => set('slim', v)), flip('Always centre the message bar', 'Keeps it in the middle of the screen when sidebars are open', () => store.get('centre', false), v => set('centre', v)), flip('Keep the prompt in view', 'The prompt being answered stays at the top while you scroll', () => store.get('pinPrompt', false), v => { set('pinPrompt', v); pin() }), flip('Focus view', 'Hide thinking and tool steps', () => store.get('focus', false), v => set('focus', v)),
       line('Animations', '', segment('Animations', [['auto', 'System'], ['on', 'On'], ['off', 'Off']], () => store.get('motion', 'auto'), v => set('motion', v)))),
     h3('Model'), card(flip('Match VS Code', 'New chats start with the model and effort set in VS Code. Opened chats keep the one they used last', matching, v => { store.set('follow', v); if (v) { picked = false; matchVs() } else if (!st.live) { store.set('model', model); store.set('effort', effort); store.set('fast', fast); store.set('think', think) } paint() }))]
 }
