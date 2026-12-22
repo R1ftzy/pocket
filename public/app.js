@@ -613,7 +613,7 @@ function bgPage() {
 }
 function layoutPage() {
   const set = (k, v) => { store.set(k, v); applyTheme() }
-  return [card(designLine()), h3('Files'), card(line('Position', '', segment('Where files open', [['left', 'Left'], ['right', 'Right'], ['popup', 'Popup']], filesPos, v => { const was = filesOn; if (was) showFiles(false); store.set('filesPos', v); document.body.dataset.files = v; if (was && v !== 'popup') openFiles() })), flip('Hidden files', 'Names that start with a dot', () => store.get('hidden', false), v => { store.set('hidden', v); if (filesOn) filesSheet(filesAt) })),
+  return [card(designLine(), line('Header', 'Bar across the top, a floating rounded bar, or a bar with curved lower corners', segment('Header', [['bar', 'Bar'], ['float', 'Floating'], ['curve', 'Curved']], () => store.get('header', 'bar'), v => look('header', v)))), h3('Files'), card(line('Position', '', segment('Where files open', [['left', 'Left'], ['right', 'Right'], ['popup', 'Popup']], filesPos, v => { const was = filesOn; if (was) showFiles(false); store.set('filesPos', v); document.body.dataset.files = v; if (was && v !== 'popup') openFiles() })), flip('Hidden files', 'Names that start with a dot', () => store.get('hidden', false), v => { store.set('hidden', v); if (filesOn) filesSheet(filesAt) })),
     h3('Sizes'), card(
       line('Text', 'Replies and your prompts', segment('Text size', [['s', 'Small'], ['m', 'Normal'], ['l', 'Large'], ['x', 'Huge']], () => store.get('textSize', 'm'), v => set('textSize', v))),
       line('Code', 'Code blocks and commands', segment('Code size', [['s', 'Small'], ['m', 'Normal'], ['l', 'Large'], ['x', 'Huge']], () => store.get('codeSize', 'm'), v => set('codeSize', v))),
@@ -936,10 +936,7 @@ function procTable(procs) {
   const ps = procs.map(p => ({ ...p, bytes: resBytes(p.res) })).sort((a, b) => b.bytes - a.bytes)
   const wrap = el('div', { className: 'pscroll' }, el('div', { className: 'procs' }, row(' h', 'RAM', 'CPU%', 'WHAT IT IS', 'PID', 'COMMAND'),
     ...ps.map(p => row(p.cpu >= 50 ? ' busy' : '', p.bytes ? sizeOf(p.bytes) : p.res, p.cpu.toFixed(1), whatIs(p.cmd), p.pid, `${p.user === 'root' ? '[root] ' : ''}${p.cmd}`))))
-  const slide = el('input', { type: 'range', min: 0, max: 1000, value: 0, className: 'pslide', ariaLabel: 'Scroll the table sideways' })
-  slide.oninput = () => { wrap.scrollLeft = slide.value / 1000 * (wrap.scrollWidth - wrap.clientWidth) }
-  wrap.onscroll = () => { const m = wrap.scrollWidth - wrap.clientWidth; slide.value = m > 0 ? Math.round(1000 * wrap.scrollLeft / m) : 0 }
-  return el('div', { className: 'ptable' }, wrap, slide)
+  return el('div', { className: 'ptable' }, wrap)
 }
 function monDraw(s) {
   const core = (n, p) => el('div', { className: 'core' }, el('span', { textContent: n }), pctBar(p), el('em', { textContent: Math.round(p) + '%' }))
@@ -957,7 +954,7 @@ function monDraw(s) {
 async function monSheet() {
   const box = el('div', { className: 'mon' }, el('p', { textContent: 'Reading the server…' })); sheet('Server', box)
   while (box.isConnected) {
-    if (!document.hidden) try { const s = await req('top'); if (box.isConnected) { const x = box.querySelector('.pscroll')?.scrollLeft || 0; box.replaceChildren(...monDraw(s).filter(Boolean)); const w = box.querySelector('.pscroll'); if (w) { w.scrollLeft = x; w.onscroll() } } } catch (e) { box.replaceChildren(el('p', { textContent: e.message })) }
+    if (!document.hidden) try { const s = await req('top'); if (box.isConnected) { const x = box.querySelector('.pscroll')?.scrollLeft || 0; box.replaceChildren(...monDraw(s).filter(Boolean)); const w = box.querySelector('.pscroll'); if (w) w.scrollLeft = x } } catch (e) { box.replaceChildren(el('p', { textContent: e.message })) }
     await new Promise(r => setTimeout(r, 2000))
   }
 }

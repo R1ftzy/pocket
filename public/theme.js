@@ -146,7 +146,7 @@
     r.style.zoom = uz === '1' ? '' : uz
     for (const k of VARS) r.style.removeProperty(k)
     for (const k in v) r.style.setProperty(k, v[k])
-    r.dataset.theme = p.oled ? 'oled' : p.dark ? 'dark' : 'light'; r.dataset.style = p.glass ? 'r1ytm' : p.gpt ? 'gpt' : 'claude'
+    r.dataset.theme = p.oled ? 'oled' : p.dark ? 'dark' : 'light'; r.dataset.style = p.glass ? 'r1ytm' : p.gpt ? 'gpt' : 'claude'; r.dataset.head = get('header', 'bar')
     r.classList.toggle('focus', get('focus', false)); r.classList.toggle('still', still()); r.classList.toggle('centre', get('centre', false)); r.classList.toggle('slim', get('slim', false)); r.classList.toggle('compact', get('compact', true)); r.classList.toggle('camrow', get('camrow', true)); r.dataset.sbar = ['shadow', 'glass', 'clear'].includes(get('sbar', 'clear')) ? get('sbar', 'clear') : 'shadow'; r.classList.toggle('nopin', get('pinPrompt', false) === false)
     // Android colours its status bar (tab or installed app) with this colour; it cannot be see-through, so Shadow makes it a darker band.
     const bar = p.oled ? '#000000' : ok(p.base) ? p.base : p.dark ? '#262624' : '#faf9f5', dark = (h, f) => '#' + [1, 3, 5].map(k => Math.round(parseInt(h.slice(k, k + 2), 16) * f).toString(16).padStart(2, '0')).join('')
