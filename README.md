@@ -108,7 +108,7 @@ After a change, run `sudo systemctl reload pocket`. An open page reloads itself 
 
 ## Good to know
 
-- A chat with nothing running or scheduled is unloaded after 30 minutes. Your next message resumes it.
+- A chat with nothing running or scheduled is unloaded after 5 minutes, to free its memory (about 400 MB). Your next message resumes it.
 - Each loaded chat is a Claude Code process and uses roughly 300 MB of memory.
 - Settings are saved in each browser.
 - With "Match VS Code" on, new chats use the model and effort in `~/.claude/settings.json`.
