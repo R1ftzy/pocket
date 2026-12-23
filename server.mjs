@@ -194,7 +194,8 @@ const lives = new Map()   // key (first session id) -> Live
 const clients = new Set()
 let models = null
 const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE_CODE_|CLAUDECODE$|CLAUDE_AGENT_)/.test(k)))
-const COMMON = { settingsDelivery: 'initialize', pathToClaudeCodeExecutable: CLAUDE, settingSources: ['user', 'project', 'local'], systemPrompt: { type: 'preset', preset: 'claude_code' } }
+const PICS = 'The user reads this chat in Pocket, a web page on their phone or laptop. Pocket shows pictures from this machine inside your messages: write ![short description](/absolute/path.png) (png, jpg, gif, webp or svg, up to 2 MB for svg and 12 MB for the rest; put a path with spaces in <>). When the user asks to see a picture, or you made one for them, show it this way. Pictures from web addresses are not loaded.'
+const COMMON = { settingsDelivery: 'initialize', pathToClaudeCodeExecutable: CLAUDE, settingSources: ['user', 'project', 'local'], systemPrompt: { type: 'preset', preset: 'claude_code', append: PICS } }
 const slimCommands = c => c.map(x => ({ name: x.name, hint: (x.argumentHint || '').slice(0, 300), aliases: x.aliases, builtin: x.builtin, description: cut((x.description || '').replace(/ \((user|project|local)\)$/, ''), 160) }))
 function setModels(m) {
   models = m.map(x => ({ value: x.value, name: x.displayName, description: x.description, full: x.resolvedModel, efforts: x.supportsEffort ? x.supportedEffortLevels || [] : [], fast: !!x.supportsFastMode, auto: !!x.supportsAutoMode, thinkOff: !!x.supportsThinkingOff }))

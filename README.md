@@ -14,6 +14,7 @@ files and chat history.
 - **A home page** with chats that need an answer, chats at work, plan usage, and recent chats and folders.
 - **The controls you expect:** models, thinking effort, permission modes, slash commands, photos and files,
   rewind, bookmarks, search and export.
+- **Pictures in replies:** Claude can show pictures from your machine in the chat. Tap one to open it.
 - **Tasks and agents:** watch progress, transcripts and command output, and stop them.
 - **A file browser:** upload, download, rename, cut, copy, paste, delete (to the trash, with undo), and change the working folder.
 - **A terminal** that keeps running when you close the page. Typing shows at once, even when the server is slow or far away.

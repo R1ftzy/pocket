@@ -140,10 +140,29 @@ async function drawMath(node) {
   katex ??= import('./katex.js').then(m => m.default)
   const k = await katex; for (const c of all) try { const s = el('span'); k.render(c.textContent, s, { output: 'mathml', displayMode: c.dataset.math === '2', throwOnError: true, trust: false }); c.replaceWith(s) } catch {}
 }
-function md(text, node = el('div', { className: 'md' }), live = false) {
+// Pictures from this machine show in the text. Web addresses stay as labels: loading one would tell its site about the chat.
+const PIC = /\.(png|jpe?g|gif|webp|svg)$/i
+const picsNear = new IntersectionObserver(es => { for (const e of es) if (e.isIntersecting) { picsNear.unobserve(e.target); e.target.load() } }, { rootMargin: '600px' })
+function picture(img, from) {
+  const alt = img.getAttribute('alt') || '', tag = el('code', { textContent: alt || 'image' })
+  let p = img.getAttribute('src') || ''; try { p = decodeURIComponent(p) } catch {}
+  if (/^([a-z][a-z\d+.-]*:|\/\/)/i.test(p) || !PIC.test(p)) return tag
+  if (from && !/^[/~]/.test(p)) p = from + '/' + p
+  const at = here(), b = el('button', { className: 'pic', type: 'button' }, tag); b.setAttribute('aria-label', 'Open picture ' + (alt || base(p)))
+  b.onclick = e => { e.preventDefault(); fileSheet(p) }
+  b.load = async () => {
+    try {
+      const f = await req('read', { ...at, path: p }), src = f.image || (f.text && /\.svg$/i.test(p) ? 'data:image/svg+xml,' + encodeURIComponent(f.text) : '')
+      if (!src) throw new Error('not found')
+      const im = el('img', { src, alt }); if (!f.image) im.width = 320; await im.decode(); b.replaceChildren(im); if (stick && $('log').contains(b)) bottom()
+    } catch { tag.textContent = `${alt || base(p)} (cannot be shown)` }
+  }
+  picsNear.observe(b); return b
+}
+function md(text, node = el('div', { className: 'md' }), live = false, from = '') {
   node.replaceChildren(purify(marked.parse(text, { gfm: true, breaks: false })))
   for (const a of node.querySelectorAll('a')) { if (/^https?:/i.test(a.getAttribute('href') || '')) { a.target = '_blank'; a.rel = 'noopener noreferrer' } else a.replaceWith(el('code', { textContent: a.textContent })) }
-  for (const i of node.querySelectorAll('img')) i.replaceWith(el('code', { textContent: i.alt || 'image' }))
+  for (const i of node.querySelectorAll('img')) i.replaceWith(live ? el('code', { textContent: i.alt || 'image' }) : picture(i, from))
   for (const p of node.querySelectorAll('pre')) { const w = el('div', { className: 'pre' }); p.replaceWith(w); w.append(p, el('button', { textContent: 'Copy', onclick: e => copy(p.textContent, e.target) })) }
   for (const t of node.querySelectorAll('table')) { const w = el('div', { className: 'tbl' }); t.replaceWith(w); w.append(t) }
   if (!live) { for (const c of node.querySelectorAll('pre code')) { const l = c.className.slice(9).toLowerCase(); if (l && hljs.getLanguage(l) && c.textContent.length < 40000) c.innerHTML = hljs.highlight(c.textContent, { language: l }).value } drawMath(node).catch(() => {}) }
@@ -1061,9 +1080,10 @@ async function fileSheet(p, quiet, edit) {
   if (f.missing && !edit) return quiet ? undefined : toast('The file is no longer there')
   const name = base(f.path), where = el('p', { textContent: short(f.path) })
   if (f.image) { const im = el('img', { src: f.image, alt: name }); return sheet(name, where, im, done()) }
+  if (/\.svg$/i.test(name) && f.text && !edit) where.append(el('br'), el('img', { src: 'data:image/svg+xml,' + encodeURIComponent(f.text), alt: name, width: 320 }))
   const editor = () => { const t = el('textarea', { value: f.text, spellcheck: false }); t.setAttribute('aria-label', 'File text'); const s = btn('pri', 'Save', async () => { s.disabled = true; try { f.mtime = await req('write', { path: f.path, text: t.value, mtime: f.mtime }); f.text = t.value; close(); toast('Saved') } catch (e) { toast(e.message) } s.disabled = false }); sheet(name, where, t, s, btn('sec', 'Cancel', close)) }
   if (f.missing || edit) return editor()
-  const code = el('code'), l = name.split('.').pop().toLowerCase(), body = /^(md|markdown)$/.test(l) ? md(f.text) : el('pre', {}, code)
+  const code = el('code'), l = name.split('.').pop().toLowerCase(), body = /^(md|markdown)$/.test(l) ? md(f.text, undefined, false, f.path.replace(/\/[^/]*$/, '')) : el('pre', {}, code)
   if (code.isConnected || body.contains(code)) { if (hljs.getLanguage(l) && f.text.length < 200000) code.innerHTML = hljs.highlight(f.text, { language: l }).value; else code.textContent = f.text }
   sheet(name, where, body, btn('pri', 'Edit', editor), btn('sec', 'Copy', () => copyText(f.text)), shut())
 }
