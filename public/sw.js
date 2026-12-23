@@ -2,7 +2,7 @@ self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()))
 self.addEventListener('push', e => {
   let m = {}; try { m = e.data.json() } catch {}
-  e.waitUntil(self.registration.showNotification(m.title || 'Pocket', { body: m.body || '', tag: m.tag || m.id || 'pocket', renotify: true, icon: 'icon.png', data: { id: m.id || '' } }))
+  e.waitUntil(self.registration.showNotification(m.title || 'Pocket', { body: m.body || '', tag: m.tag || m.id || 'pocket', renotify: true, icon: 'icon.png?v=4', data: { id: m.id || '' } }))
 })
 self.addEventListener('notificationclick', e => {
   e.notification.close()
