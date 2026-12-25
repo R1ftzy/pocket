@@ -1249,7 +1249,7 @@ function drawCmds() {
   if (m) {
     const f = m[1].toLowerCase(), names = c => [c.name, ...(c.aliases || [])].map(x => x.toLowerCase())
     const rank = c => { const ns = names(c); return ns.includes(f) ? 0 : ns.some(x => x.startsWith(f)) ? 1 : ns.some(x => x.split(/[:_-]/).some(w => w.startsWith(f))) ? 2 : ns.some(x => x.includes(f)) ? 3 : f.length > 2 && c.description.toLowerCase().includes(f) ? 4 : 9 }
-    const hits = commands.map((c, i) => [rank(c), i, c]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 60)
+    const hits = (id && !commands.some(c => c.name === 'export') ? [...commands, { name: 'export', description: 'Save, share or copy this chat as text' }] : commands).map((c, i) => [rank(c), i, c]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 60)
     kids = hits.map(([, , c]) => el('button', { className: 'row1', onclick: () => put(`/${c.name} `) }, `/${c.name} `, c.hint ? el('span', { className: 'arg', textContent: c.hint }) : null, el('small', { textContent: c.description })))
     if (!kids.length) kids = [el('div', { className: 'hint', textContent: commands.length ? 'No matching command' : cmdErr || 'Loading commands…' })]
   } else if (atWord()) { drawAt(); return } else { const c = commands.find(c => T.value === `/${c.name} `); if (c?.hint) kids = [el('div', { className: 'hint', textContent: c.hint })] }
@@ -1264,6 +1264,7 @@ $('send').onclick = () => {
   const text = [T.value.trim(), ...files.map(f => `@"${f.path}"`)].filter(Boolean).join('\n'); if (!text && !pics.length) return
   if (!$('cmds').hidden) flow(() => { $('cmds').hidden = true })
   if (panel === 'bar') close()
+  if (/^\/export(\s|$)/.test(text) && !pics.length) { if (!id) return toast('Nothing to export yet'); T.value = ''; grow(); store.set('draft.' + id, ''); paint(); return exportChat() }          // Claude Code offers it only in its own interface
   inUse = false; buzz(16); go({ t: 'send', id, cwd, text, mode, model, effort, fast, think, images: pics.map(({ type, data }) => ({ type, data })) })
 }
 $('stop').onclick = () => tx({ t: 'stop', id })

@@ -27,7 +27,9 @@ const fit = new FitAddon(); term.loadAddon(fit); term.open($('t'))
 const refit = () => { if (!$('t').clientWidth || !$('t').clientHeight) return; try { fit.fit() } catch {} }
 const send = m => { if (live && ws?.readyState === 1) { ws.send(JSON.stringify(m)); return true } }
 term.onResize(({ cols, rows }) => { send({ size: [cols, rows] }); drop() })
-let af = 0; new ResizeObserver(() => { cancelAnimationFrame(af); af = requestAnimationFrame(refit) }).observe($('t')); document.fonts.load('13px Jet').then(() => { term.options.fontFamily = font(); refit() }).catch(() => {})
+let af = 0; new ResizeObserver(() => { cancelAnimationFrame(af); af = requestAnimationFrame(refit) }).observe($('t')); 
+// The letters are measured again once the font is here: the same name alone changes nothing, and lines measured with a narrower font ran under the scrollbar.
+document.fonts.load('13px Jet').then(() => { term.options.fontFamily = 'monospace'; term.options.fontFamily = font(); refit() }).catch(() => {})
 up?.addEventListener('pocket-look', () => { term.options.theme = colours(); term.options.fontSize = size(); term.options.fontFamily = font(); refit() })
 
 // ---------- typing ahead ----------
@@ -81,8 +83,8 @@ function join() {
     if (me !== ws) return
     if (typeof e.data !== 'string') { term.write(new Uint8Array(e.data), old ? undefined : check); return }
     const m = JSON.parse(e.data)
-    if (m.hello) { term.reset(); drop() }
-    if (m.ready) { term.write('', () => { old = false; live = true; tries = 0; note(''); refit(); send({ size: [term.cols, term.rows] }); beat(); seen = 1; see(want1) }) }
+    if (m.hello) { replay = true; term.reset(); drop() }
+    if (m.ready) { term.write('', () => { old = replay = false; live = true; tries = 0; note(''); refit(); send({ size: [term.cols, term.rows] }); beat(); seen = 1; see(want1) }) }
     if (m.pong) { const r = performance.now() - m.pong; rtt = rtt ? rtt * .7 + r * .3 : r }
     if (m.over) { over = true; live = false; note(m.over); up?.postMessage({ term: 'over', id }, location.origin) }
   }
@@ -94,10 +96,10 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && !l
 
 // ---------- keys and the typing line for phones ----------
 const T = $('say').querySelector('textarea'), app = c => term.modes.applicationCursorKeysMode ? '\x1bO' + c : '\x1b[' + c
-const KEYS = [['esc', () => '\x1b'], ['tab', () => '\t'], ['ctrl'], ['alt'], ['↑', () => app('A')], ['↓', () => app('B')], ['←', () => app('D')], ['→', () => app('C')], ['^C', () => '\x03'], ['⇧tab', () => '\x1b[Z'], ['/', () => '/'], ['|', () => '|'], ['⌨']]
+const KEYS = [['esc', () => '\x1b'], ['tab', () => '\t'], ['ctrl'], ['alt'], ['↑', () => app('A')], ['↓', () => app('B')], ['←', () => app('D')], ['→', () => app('C')], ['^C', () => '\x03'], ['⇧tab', () => '\x1b[Z'], ['paste'], ['copy'], ['/', () => '/'], ['|', () => '|'], ['⌨']]
 for (const [n, f] of KEYS) { const b = document.createElement('button'); b.textContent = n; b.dataset.k = n; b.onpointerdown = e => e.preventDefault()
-  b.onclick = () => { if (n === 'ctrl') { ctrl = !ctrl; paintKeys() } else if (n === 'alt') { alt = !alt; paintKeys() } else if (n === '⌨') mode(!document.body.classList.contains('line')); else key(f()) }
-  b.setAttribute('aria-label', { '⌨': 'Switch between the typing line and direct keys', '^C': 'Interrupt' }[n] || n); $('keys').append(b) }
+  b.onclick = () => { if (n === 'ctrl') { ctrl = !ctrl; paintKeys() } else if (n === 'alt') { alt = !alt; paintKeys() } else if (n === 'paste') paste(); else if (n === 'copy') pickText(); else if (n === '⌨') mode(!document.body.classList.contains('line')); else key(f()) }
+  b.setAttribute('aria-label', { '⌨': 'Switch between the typing line and direct keys', '^C': 'Interrupt', paste: 'Paste', copy: 'Copy text from the terminal' }[n] || n); $('keys').append(b) }
 function paintKeys() { for (const b of $('keys').children) b.classList.toggle('on', b.dataset.k === 'ctrl' && ctrl || b.dataset.k === 'alt' && alt || b.dataset.k === '⌨' && !document.body.classList.contains('line')) }
 function mode(line) { document.body.classList.toggle('line', line); try { localStorage.setItem('pocket.termLine', line) } catch {} paintKeys(); refit(); line ? T.focus() : term.focus() }
 document.body.classList.toggle('touch', touch); let want = touch; try { want = JSON.parse(localStorage.getItem('pocket.termLine')) ?? touch } catch {} document.body.classList.toggle('line', want && touch); paintKeys()
@@ -110,8 +112,46 @@ function submit() {
 }
 T.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit() } else if (!T.value && ['ArrowUp', 'ArrowDown', 'Tab', 'Escape', 'Backspace'].includes(e.key)) { e.preventDefault(); key({ ArrowUp: app('A'), ArrowDown: app('B'), Tab: '\t', Escape: '\x1b', Backspace: '\x7f' }[e.key]) } }
 $('say').querySelector('button').onpointerdown = e => e.preventDefault(); $('say').querySelector('button').onclick = submit
-// Leave Ctrl+B and Ctrl+C with a selection to Pocket and the browser.
-term.attachCustomKeyEventHandler(e => { if (e.type === 'keydown' && (e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'KeyC') { navigator.clipboard.writeText(term.getSelection()).catch(() => {}); e.preventDefault(); return false } if (e.ctrlKey && e.shiftKey && e.code === 'KeyV') return false; return true })
+// ---------- copy and paste ----------
+let said = 0; const say = t => { clearTimeout(said); note(t); said = setTimeout(() => { if (live) note('') }, 1600) }
+// The browser gives the clipboard only to the frame in focus, and the keys do not take focus by themselves.
+// Browsers may allow copying only straight after a tap or a key. Then a button does it.
+async function copy(t) { try { await navigator.clipboard.writeText(t); $('offer').hidden = true; say('Copied') } catch { $('offer').hidden = false; $('offer').onclick = () => { $('offer').hidden = true; navigator.clipboard.writeText(t).then(() => say('Copied'), () => say('The browser did not allow copying')) } } }
+async function paste() {
+  window.focus(); let t; try { t = await navigator.clipboard.readText() } catch { return say('The browser did not allow pasting. Hold the typing line to paste') }
+  if (!t) return say('Nothing to paste')
+  if (document.body.classList.contains('line')) { T.setRangeText(t, T.selectionStart, T.selectionEnd, 'end'); grow(); T.focus() } else { term.paste(t); term.focus() }
+}
+// Ctrl+C copies when text is selected, otherwise it interrupts. Ctrl+V is left to the browser, whose paste the terminal takes.
+term.attachCustomKeyEventHandler(e => {
+  if (e.type !== 'keydown' || !(e.ctrlKey || e.metaKey) || e.altKey) return true
+  if (e.code === 'KeyC' && (e.shiftKey || term.hasSelection())) { if (term.hasSelection()) { copy(term.getSelection()); term.clearSelection() } e.preventDefault(); return false }
+  return e.code !== 'KeyV'
+})
+// Programs such as Claude Code and tmux copy with OSC 52. Text printed earlier and shown again does not copy again, and reading the clipboard is refused.
+let replay = true
+term.parser.registerOscHandler(52, d => {
+  const b = d.slice(d.indexOf(';') + 1); if (replay || !b || b === '?' || b.length > 4 << 20) return true
+  try { copy(new TextDecoder().decode(Uint8Array.from(atob(b), c => c.charCodeAt(0)))) } catch {} return true
+})
+// A finger cannot select in the terminal itself, so its text is shown as a page where the phone's own selection works.
+const chosen = () => { const s = getSelection(); return $('ptext').contains(s.anchorNode) ? s.toString() : '' }
+function pickText() {
+  const b = term.buffer.active, from = Math.max(0, b.length - 3000), lines = []; let top = 0
+  for (let y = from; y < b.length; y++) { const l = b.getLine(y), t = l.translateToString(!b.getLine(y + 1)?.isWrapped); if (y === b.viewportY) top = lines.length; if (l.isWrapped && lines.length) lines[lines.length - 1] += t; else lines.push(t) }
+  while (lines.length && !lines.at(-1).trim()) lines.pop()
+  const a = document.createElement('span'); $('ptext').replaceChildren(lines.slice(0, top).join('\n') + (top ? '\n' : ''), a, lines.slice(top).join('\n'))
+  $('pick').hidden = false; document.activeElement?.blur(); a.scrollIntoView(); label()
+}
+const label = () => { $('pcopy').textContent = chosen() ? 'Copy' : 'Copy all' }, unpick = () => { $('pick').hidden = true; $('ptext').replaceChildren() }
+document.addEventListener('selectionchange', () => { if (!$('pick').hidden) label() })
+$('pcopy').onpointerdown = e => e.preventDefault(); $('pcopy').onclick = () => { const t = chosen() || $('ptext').textContent; window.focus(); copy(t); unpick() }; $('pshut').onclick = unpick
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('pick').hidden) { e.preventDefault(); unpick() } })
+// Holding a finger on the text opens that page too.
+let hold = 0, hx = 0, hy = 0
+$('t').addEventListener('touchstart', e => { clearTimeout(hold); if (e.touches.length > 1) return; hx = e.touches[0].screenX; hy = e.touches[0].screenY; hold = setTimeout(() => { sw = null; pickText() }, 550) }, { passive: true, capture: true })
+$('t').addEventListener('touchmove', e => { if (Math.hypot(e.touches[0].screenX - hx, e.touches[0].screenY - hy) > 10) clearTimeout(hold) }, { passive: true, capture: true })
+for (const k of ['touchend', 'touchcancel']) $('t').addEventListener(k, () => clearTimeout(hold), { capture: true })
 navigator.virtualKeyboard?.addEventListener('geometrychange', () => up?.postMessage({ term: 'kb', h: navigator.virtualKeyboard.boundingRect.height }, location.origin))
 // A sideways swipe moves the carousel. The page itself moves under the finger, so places on the screen are used, not places in this page.
 let sw = null; const tell = (on, dx = 0, v = 0) => up?.postMessage({ term: 'swipe', on, dx, v }, location.origin)
