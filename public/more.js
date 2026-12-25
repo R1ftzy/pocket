@@ -3,7 +3,7 @@ export default function more(P) {
   const { $, el, btn, icon, store, req, toast, sheet, done, close, toggle, h3, card, line, segment, bar, clock, short, base, sizeOf, still } = P
   const I = { term: 'M5 7l5 5-5 5M12 18h7', stats: 'M5 20V11M12 20V4M19 20v-6', files: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', chat: 'M12 4c4.7 0 8.5 3.2 8.5 7.2s-3.800 7.200-8.500 7.200c-1 0-2-.15-2.900-.42L4.500 20l1-3.600C4.200 15.100 3.500 13.300 3.500 11.200 3.500 7.200 7.300 4 12 4z', x: 'M6 6l12 12M18 6L6 18', plus: 'M12 5v14M5 12h14' }
   const ic = (d, label, f) => { const b = el('button', { className: 'ic', onclick: f }, icon(d)); b.setAttribute('aria-label', label); b.title = label; return b }
-  const root = document.documentElement, phone = matchMedia('(max-width:999px)'), tap = () => navigator.vibrate?.(8)
+  const root = document.documentElement, phone = matchMedia('(max-width:999px)'), tap = () => P.buzz(10)
 
   // ---------- views: the chat, the terminal and stats share the main column ----------
   let view = 'chat'
@@ -351,7 +351,11 @@ export default function more(P) {
     // An open panel is pulled down by its top row, or by its list when that is at the start.
     if (P.filesOn() || view === 'term') { const n = P.filesOn() ? $('files') : $('termv'), roll = x.closest?.('.roll'); if (x.closest?.('.sh,.grab,#ptools') || roll && roll.scrollTop <= 0) g = { k: 'pull', n, roll, x: t.clientX, y: t.clientY, t: e.timeStamp }; return }
     if (view !== 'chat' && !document.body.classList.contains('side')) return
-    const open = document.body.classList.contains('side'); for (let n = x; n && n !== document.body; n = n.parentElement) if (n.scrollWidth > n.clientWidth + 4 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return
+    const open = document.body.classList.contains('side')
+    // The list that rose from the bottom is pulled down again, by its top or by the list when that is at the start.
+    if (open && document.body.classList.contains('up')) { const d = $('drawer'), l = x.closest?.('#list'); if (d.contains(x) && !(l && l.scrollTop > 0) && !x.closest('input')) g = { k: 'sheet', sh: d, x: t.clientX, y: t.clientY, t: e.timeStamp }; return }
+    if (!open) document.body.classList.remove('up')
+    for (let n = x; n && n !== document.body; n = n.parentElement) if (n.scrollWidth > n.clientWidth + 4 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return
     if (x.closest?.('#tabs,textarea,input,.eff')) return; g = { k: 'side', open, x: t.clientX, y: t.clientY, t: e.timeStamp }
   }, { passive: true })
   addEventListener('touchmove', e => {
@@ -359,13 +363,13 @@ export default function more(P) {
     if (!g.on) { const a = Math.abs(dx), b = Math.abs(dy); if (a < 10 && b < 10) return; if (g.k === 'pull' ? dy < 0 || a > b || g.roll?.scrollTop > 0 : g.k === 'side' ? a < b * 1.4 || (g.open ? dx > 0 : dx < 0) : dy < 0 || a > b || g.sh.scrollTop > 0) { g = null; return } g.on = true; if (g.k === 'side') document.body.classList.add('drag') }
     if (g.k === 'pull') { g.p = Math.max(0, Math.min(g.n.offsetHeight - barH(g.n), dy)); ask() }
     else if (g.k === 'side') { g.p = Math.max(0, Math.min(1, (g.open ? 1 : 0) + dx / W())); ask() } else { g.p = Math.max(0, dy); ask() }
-    if (g?.on && g.k !== 'sheet' && e.cancelable) e.preventDefault()          // the browser must not take the swipe over halfway
+    if (g?.on && (g.k !== 'sheet' || g.sh.id === 'drawer') && e.cancelable) e.preventDefault()          // the browser must not take the swipe over halfway
   }, { passive: false })
   const drop = e => {
     if (!g?.on) { g = null; return } const t = e.changedTouches[0], v = (g.k === 'side' ? t.clientX - g.x : t.clientY - g.y) / Math.max(1, e.timeStamp - g.t), s = g; g = null; document.body.classList.remove('drag'); cancelAnimationFrame(af); af = 0; place(null)
     if (s.k === 'pull') { const at = cutAt(s.p); s.n.style.clipPath = ''; if (v > .5 || s.p > s.n.offsetHeight * .3) { if (P.filesOn()) { fromF = at; chat() } else { pulled = at; chat() } } else { panel(s.n, true, at); for (const k of s.n.children) k.style.opacity = '' } }
     else if (s.k === 'side') P.side(Math.abs(v) > .4 ? v > 0 : s.p > .5)
-    else if (v > .5 || s.p > s.sh.offsetHeight * .35) { s.sh.style.transition = 'transform .2s ease-in'; s.sh.style.transform = 'translateY(105%)'; setTimeout(() => { close(); s.sh.style.transition = s.sh.style.transform = '' }, still() ? 0 : 190) } else { s.sh.style.transition = 'transform .35s var(--spring)'; s.sh.style.transform = ''; setTimeout(() => { s.sh.style.transition = '' }, 360) }
+    else if (v > .5 || s.p > s.sh.offsetHeight * .35) { s.sh.style.transition = 'transform .2s ease-in'; s.sh.style.transform = 'translateY(105%)'; setTimeout(() => { s.sh.id === 'drawer' ? P.side(false) : close(); s.sh.style.transition = s.sh.style.transform = '' }, still() ? 0 : 190) } else { s.sh.style.transition = 'transform .35s var(--spring)'; s.sh.style.transform = ''; setTimeout(() => { s.sh.style.transition = '' }, 360) }
   }
   addEventListener('touchend', drop, { passive: true }); addEventListener('touchcancel', drop, { passive: true })
 

@@ -43,6 +43,7 @@ const FILES = {
   '/hljs.js': [nm('@highlightjs/cdn-assets/es/highlight.min.js'), 'text/javascript; charset=utf-8'],
   '/sw.js': [path.join(HERE, 'public/sw.js'), 'text/javascript; charset=utf-8'],
   '/manifest.json': [path.join(HERE, 'public/manifest.json'), 'application/manifest+json'],
+  '/badge.png': [path.join(HERE, 'public/badge.png'), 'image/png'],
   '/icon.png': [path.join(HERE, 'public/icon.png'), 'image/png'],
   '/marked.js': [nm('marked/lib/marked.esm.js'), 'text/javascript; charset=utf-8'],
   '/purify.js': [nm('dompurify/dist/purify.es.mjs'), 'text/javascript; charset=utf-8'],
@@ -222,10 +223,16 @@ function probe(cwd) {
 
 // ---------- notifications ----------
 const watching = id => [...clients].some(c => c.watch === id && c.visible)
+// A window can be in view with nobody at it, so notifications also ask for the focus and recent input.
+const attended = id => [...clients].some(c => c.watch === id && c.visible && c.here !== false)
+const clip = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length <= n ? s : s.slice(0, n - 1).replace(/\s+\S{0,24}$/, '').replace(/[\s,;:.]+$/, '') + '…' }
+// A reply as one plain line: no code, tables, pictures or Markdown signs.
+const plain = s => String(s || '').replace(/```[\s\S]*?(```|$)/g, ' ').replace(/^\s*\|.*$/gm, ' ').replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+  .replace(/^\s*(#{1,6}|>|[-*+]|\d+\.)\s+/gm, '').replace(/^\s*[-*_]{3,}\s*$/gm, ' ').replace(/(\*\*|__|~~|`)/g, '').replace(/(^|\s)[*_](\S[^*_\n]*)[*_](?=\W|$)/g, '$1$2')
 async function notify(kinds, id, body, fallback) {
-  if (!kinds.every(push.wants) || watching(id)) return
+  if (!kinds.every(push.wants) || attended(id)) return
   const info = await getSessionInfo(id).catch(() => null)
-  await push.notify(kinds, { id, title: cut(info?.customTitle || info?.summary || fallback || 'Claude Code', 80), body: cut(body, 180) })
+  await push.notify(kinds, { id, kind: kinds.includes('ask') ? 'ask' : 'done', at: Date.now(), title: clip(info?.customTitle || info?.summary || fallback || 'Claude Code', 60), body: clip(body, 160) })
 }
 const askText = (name, i) => name === 'AskUserQuestion' ? i.questions?.[0]?.question || 'Claude has a question' : name === 'ExitPlanMode' ? 'The plan is ready for you to review'
   : name === 'Bash' ? `Asks to run a command${i.description ? ': ' + i.description : ''}` : `Asks to use ${name.replace(/^mcp__/, '').replaceAll('__', ': ')}${i.file_path ? ' on ' + path.basename(i.file_path) : ''}`
@@ -389,7 +396,7 @@ class Live {
           this.setBusy(this.inbox.length > 0)
           if (!watching(this.id)) { saved.unread[this.id] = 1; save() }
           this.q.getContextUsage().then(c => { this.percent = c.percentage; this.emit({ t: 'state', ...this.state() }) }).catch(() => {})
-          if (!quiet) notify(['done'], this.id, m.is_error ? 'Stopped with an error' : last?.k === 'text' ? last.text.replace(/[#*`_>|]/g, '').replace(/\s+/g, ' ').trim() : 'Finished', this.firstText()).catch(() => {})
+          if (!quiet) notify(['done'], this.id, m.is_error ? 'Stopped with an error: ' + plain(m.result || m.errors?.join(' ') || m.subtype) : (last?.k === 'text' && plain(last.text).trim()) || 'Finished', this.firstText()).catch(() => {})
         } else if (m.type === 'rate_limit_event') {
           const r = m.rate_limit_info, key = r.status + r.rateLimitType
           if (r.status !== 'allowed' && this.limitKey !== key) { this.limitKey = key; this.add([{ k: 'note', err: r.status === 'rejected', text: `${r.status === 'rejected' ? 'Usage limit reached' : `Close to your usage limit${r.utilization ? ` (${Math.round(r.utilization * (r.utilization <= 1 ? 100 : 1))}%)` : ''}`}${r.resetsAt ? `. Resets ${new Date(r.resetsAt * 1000).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}` }]) }
@@ -481,7 +488,7 @@ const api = {
   async oops(c, m) { console.warn('page error:', String(m.text).slice(0, 600)) },
   async list(c) { c.tx({ t: 'version', v: version() }); c.tx({ t: 'list', list: await sessionList() }); if (models) c.tx({ t: 'models', models }); c.tx({ t: 'vscode', vscode, at: vscodeAt }); c.tx({ t: 'key', key: push.publicKey }) },
   async vis(c, m) {
-    c.visible = !!m.on; if (!c.visible) return
+    c.visible = !!m.on; c.here = m.here !== false; if (!c.visible) return
     if (c.behind) { c.behind = false; const l = lives.get(c.watch); if (l) { l.flush(); c.tx({ t: 'partial', id: l.id, partial: l.partial || null }) } }
     if (c.oldList) { c.oldList = false; c.tx({ t: 'list', list: await sessionList() }) }
   },

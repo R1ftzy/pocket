@@ -12,19 +12,20 @@
   }
   try { localStorage.removeItem('pocket.font') } catch {}
 
+  // A pastel rainbow in its own order, between Clay and Graphite. On light the accent is deeper, so that text in it can be read.
   // name, accent on light, accent on dark, tint, page colour and glow colours of the r1ytm style
   const COLOURS = {
     clay: ['Clay', '#b9522f', '#d97a55', '', '#100d0b', ['#b9522f', '#7a4a2e', '#d97a55', '#5c4a6e']],
-    coral: ['r1ytm coral', '#b92a42', '#fa586a', '#fa586a', '#0c0a0c', ['#fa586a', '#5856d6', '#7d2f4e', '#30405c']],
-    ocean: ['Ocean', '#1f62b5', '#6fb0ff', '#3d7bd9', '#060b16', ['#3d7bd9', '#30b0ff', '#5856d6', '#1b4f72']],
-    forest: ['Forest', '#2a6b45', '#7bcb97', '#3f9a63', '#060d09', ['#34a860', '#1f7a6a', '#7a9c3a', '#1e4a3a']],
-    violet: ['Violet', '#6546c4', '#b0a1ff', '#7a5cff', '#0a0814', ['#7a5cff', '#b05cff', '#4456d6', '#3c2a78']],
+    coral: ['r1ytm coral', '#b83a44', '#ff9c9c', '#fa586a', '#0c0a0c', ['#fa586a', '#5856d6', '#7d2f4e', '#30405c']],
+    ember: ['Ember', '#a8541c', '#ffc08a', '#ff5e3a', '#0a0303', ['#ff5e3a', '#ff2d55', '#ff9500', '#7a1f12']],
+    sunset: ['Sunset', '#80651a', '#fae48c', '#ff9500', '#120814', ['#ff9500', '#ff2d55', '#af52de', '#ffcc00']],
+    forest: ['Forest', '#2f7a48', '#a3e6b0', '#3f9a63', '#060d09', ['#34a860', '#1f7a6a', '#7a9c3a', '#1e4a3a']],
+    aurora: ['Aurora', '#1f757f', '#95e2ea', '#00c7be', '#04060d', ['#00c7be', '#34c759', '#5856d6', '#30b0ff']],
+    ocean: ['Ocean', '#2f69b5', '#9ccaff', '#3d7bd9', '#060b16', ['#3d7bd9', '#30b0ff', '#5856d6', '#1b4f72']],
+    violet: ['Violet', '#5f55c4', '#b7b3ff', '#7a5cff', '#0a0814', ['#7a5cff', '#b05cff', '#4456d6', '#3c2a78']],
+    nebula: ['Nebula', '#8a45ac', '#dbb0fa', '#c45cd6', '#04030c', ['#5856d6', '#ff6ec7', '#007aff', '#af52de']],
+    candy: ['Candy', '#b03a72', '#ffb0d5', '#ff6ec7', '#1a0f1f', ['#ff6ec7', '#ff2d55', '#ff8fab', '#d6214f']],
     graphite: ['Graphite', '#3f4148', '#d3d5dc', '#808592', '#0a0a0c', ['#4a4d57', '#33363f', '#5b5f6b', '#26282f']],
-    aurora: ['Aurora', '#00706a', '#3fd8cf', '#00c7be', '#04060d', ['#00c7be', '#34c759', '#5856d6', '#30b0ff']],
-    sunset: ['Sunset', '#a64300', '#ffa63d', '#ff9500', '#120814', ['#ff9500', '#ff2d55', '#af52de', '#ffcc00']],
-    nebula: ['Nebula', '#93287e', '#ff8cd6', '#c45cd6', '#04030c', ['#5856d6', '#ff6ec7', '#007aff', '#af52de']],
-    candy: ['Candy', '#b3265c', '#ff8fb4', '#ff6ec7', '#1a0f1f', ['#ff6ec7', '#ff2d55', '#ff8fab', '#d6214f']],
-    ember: ['Ember', '#b0321a', '#ff7c5e', '#ff5e3a', '#0a0303', ['#ff5e3a', '#ff2d55', '#ff9500', '#7a1f12']],
   }
   const SIZES = { text: { s: '.94', m: '1', l: '1.15', x: '1.3' }, code: { s: '.9', m: '1', l: '1.15', x: '1.3' }, ui: { s: '.9', m: '1', l: '1.15', x: '1.3' }, width: { n: '680px', m: '820px', w: '1040px', f: '2400px' } }
   const GLASS = { alpha: 50, blur: 28, sat: 200, rim: 8, radius: 22 }
@@ -39,6 +40,11 @@
   const lum = c => { const n = parseInt(c.slice(1), 16), f = v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4 }; return .2126 * f(n >> 16) + .7152 * f(n >> 8 & 255) + .0722 * f(n & 255) }
   const ok = c => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)
 
+  // Colour arithmetic for a shade of your own: h 0-360, s and l 0-1.
+  const hsl = (h, s, l) => { const a = s * Math.min(l, 1 - l), f = n => { const k = (n + h / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0') }; return '#' + f(0) + f(8) + f(4) }
+  const hue = c => { const [r, g, b] = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255), M = Math.max(r, g, b), d = M - Math.min(r, g, b); return d ? ((M === r ? (g - b) / d : M === g ? 2 + (b - r) / d : 4 + (r - g) / d) * 60 + 360) % 360 : 0 }
+  const onIt = c => lum(c) > .19 ? '#141013' : '#fff'
+
   // Pictures and font files are kept in the browser's own database.
   let dbp
   const db = () => dbp ??= new Promise((y, n) => { const r = indexedDB.open('pocket', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => y(r.result); r.onerror = () => n(r.error) })
@@ -50,10 +56,11 @@
   // Every colour of the page, for a colour theme. own: with the colours the user picked.
   function palette(key, own = true) {
     const glass = get('style', 'app') === 'r1ytm', app = !glass && get('style', 'app') !== 'claude', t = get('theme', 'auto'), dark = glass || (t === 'auto' ? sys.matches : t === 'dark'), oled = dark && get('oled', false)
+    const shade = own && !key && ok(get('shade', null)) ? get('shade') : ''
     key = key || get('colour', null) || (glass ? 'coral' : 'clay')
-    const [name, light, bright, tint0, base0, glow0] = COLOURS[key] || COLOURS.clay, c = own ? get('colors', {}) : {}
+    const h = shade && hue(shade), [name, light, bright, tint0, base0, glow0] = shade ? ['Your shade', shade, shade, shade, hsl(h, .4, .045), [shade, hsl((h + 40) % 360, .7, .5), hsl((h + 320) % 360, .6, .42), hsl(h, .45, .26)]] : COLOURS[key] || COLOURS.clay, c = own ? get('colors', {}) : {}
     const accent = ok(c.accent) ? c.accent : dark ? bright : light, tint = ok(c.tint) ? c.tint : tint0
-    const p = { key, name, glass, app, dark, oled, accent, on: lum(accent) > .19 ? '#141013' : '#fff', custom: c }
+    const p = { key: shade ? '' : key, shade, name, glass, app, dark, oled, accent, on: onIt(accent), custom: c }
     p.text = ok(c.text) ? c.text : glass ? '#f5f5f7' : dark ? '#f3f1ea' : '#1f1e1c'
     if (glass) {
       p.base = oled ? '#000000' : ok(c.base) ? c.base : base0; p.glow = oled ? [] : glow0; p.tint = ok(c.tint) ? c.tint : '#282828'
@@ -152,7 +159,7 @@
     for (const k of VARS) r.style.removeProperty(k)
     for (const k in v) r.style.setProperty(k, v[k])
     r.dataset.theme = p.oled ? 'oled' : p.dark ? 'dark' : 'light'; r.dataset.style = p.glass ? 'r1ytm' : p.app ? 'app' : 'claude'
-    r.classList.toggle('focus', get('focus', false)); r.classList.toggle('still', still()); r.classList.toggle('centre', get('centre', false)); r.classList.toggle('slim', get('slim', false)); r.dataset.sbar = ['shadow', 'glass', 'clear'].includes(get('sbar', 'shadow')) ? get('sbar', 'shadow') : 'shadow'; r.classList.toggle('mob', p.glass || p.app); r.classList.toggle('noshade', get('shade', true) === false); r.classList.toggle('notabs', get('tabBar', true) === false); r.classList.toggle('nopin', get('pinPrompt', true) === false)
+    r.classList.toggle('focus', get('focus', false)); r.classList.toggle('all', ['all', 'edits'].includes(get('detail', ''))); r.classList.toggle('still', still()); r.classList.toggle('centre', get('centre', false)); r.classList.toggle('slim', get('slim', false) || !!window.tuck); r.dataset.sbar = ['shadow', 'glass', 'clear'].includes(get('sbar', 'shadow')) ? get('sbar', 'shadow') : 'shadow'; r.classList.toggle('mob', p.glass || p.app); r.classList.toggle('noshade', get('shade', true) === false); r.classList.toggle('notabs', get('tabBar', true) === false); r.classList.toggle('nopin', get('pinPrompt', true) === false)
     // Android colours its status bar (tab or installed app) with this colour; it cannot be see-through, so Shadow makes it a darker band.
     const bar = p.oled ? '#000000' : ok(p.base) ? p.base : p.dark ? '#262624' : '#faf9f5', dark = (h, f) => '#' + [1, 3, 5].map(k => Math.round(parseInt(h.slice(k, k + 2), 16) * f).toString(16).padStart(2, '0')).join('')
     document.querySelector('meta[name=theme-color]').content = r.dataset.sbar === 'shadow' && /^#[0-9a-f]{6}$/i.test(bar) ? dark(bar, .62) : bar
@@ -162,7 +169,7 @@
     tell()
   }
   window.still = () => { const m = get('motion', 'auto'); return m === 'off' || m === 'auto' && less.matches }
-  window.LOOK = { SIZES, COLOURS, GLASS, BG, GOOGLE, GOOGLE_CODE, status, palette, setFont, setImage, idb }
+  window.LOOK = { SIZES, COLOURS, GLASS, BG, GOOGLE, GOOGLE_CODE, status, palette, hsl, onIt, setFont, setImage, idb }
   sys.addEventListener('change', window.applyTheme); less.addEventListener('change', window.applyTheme); window.applyTheme()
 })()
 // The page stays out of sight until it is complete, but never longer than this.

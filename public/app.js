@@ -32,6 +32,19 @@ function withOld(l) {
   const old = m => m.value.startsWith('claude-'); return [...all.filter(m => !old(m)), ...all.filter(old).sort((a, b) => v(b) - v(a) || k(a) - k(b))]
 }
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem('pocket.' + k)) ?? d } catch { return d } }, set: (k, v) => { try { localStorage.setItem('pocket.' + k, JSON.stringify(v)) } catch {} } }
+// Haptic feedback: every vibration goes through here. It is off until you turn it on.
+const canBuzz = !!navigator.vibrate && matchMedia('(pointer:coarse)').matches
+// soft: a notch of a slider. It never cuts off a stronger tick that is still going, and leaves a gap so notches stay apart: trrrr, not one long hum.
+// Small motors need longer pulses before you feel them, so the strength stretches each pulse, not the pauses.
+const FORCE = { l: 1, m: 1.9, s: 3.2 }
+let buzzEnd = 0
+const buzz = (p, soft) => { const t = performance.now(); if (!canBuzz || soft && t < buzzEnd || !store.get('haptics', false)) return; const k = FORCE[store.get('force', 'm')] || 1, l = [p].flat().map((x, i) => i % 2 ? x : Math.round(x * k)); navigator.vibrate(l); buzzEnd = t + l.reduce((a, b) => a + b, 0) + (!soft && l.length === 1 && p >= SNAP ? 70 : 14) }
+// Notches along a slider: call it with how far the finger is, 0 to 1. null starts anew.
+const ratchet = (n = 24) => { let was = null; return p => { const k = p === null ? null : Math.round(p * n); if (k !== null && was !== null && k !== was) buzz(5, true); was = k } }
+addEventListener('input', e => { if (e.isTrusted && e.target.type === 'range') buzz(5, true) }, true)
+const SNAP = 42    // where a slider clicks into place
+const setBuzz = v => { store.set('haptics', v); buzz([18, 60, 18]) }
+addEventListener('click', e => { if (e.isTrusted && e.target.closest?.('button,summary,a')) buzz(16) }, true)
 const MODES = { default: ['Ask first', 'Claude asks before edits and commands'], acceptEdits: ['Accept edits', 'Edits files freely, asks before other commands'], plan: ['Plan', 'Reads and plans, changes nothing'], auto: ['Auto', 'Claude runs most things, with a safety check on each'], bypassPermissions: ['Bypass', 'Runs everything without asking, this chat only'] }
 
 let ws, up = false, list = [], models = withOld(store.get('models', [])), id = null, cwd = store.get('cwd', '~'), st = {}, commands = [], asks = [], where = null
@@ -55,7 +68,13 @@ function connect() {
     paint(); if (!document.hidden) timer = setTimeout(connect, Math.min(8000, 500 * 2 ** retry++))
   }
 }
-const vis = () => tx({ t: 'vis', on: !document.hidden })
+// here: somebody is at this window. Without it, a page left open on a desk would keep your phone silent.
+let lastTouch = Date.now(), wasHere = true
+const isHere = () => !document.hidden && document.hasFocus() && Date.now() - lastTouch < 120e3
+const vis = () => tx({ t: 'vis', on: !document.hidden, here: wasHere = isHere() })
+const checkHere = () => { if (up && isHere() !== wasHere) vis() }
+for (const e of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchmove']) addEventListener(e, () => { lastTouch = Date.now(); if (!wasHere) checkHere() }, { passive: true, capture: true })
+addEventListener('focus', () => { lastTouch = Date.now(); checkHere(); clearNotes() }); addEventListener('blur', () => setTimeout(checkHere, 100)); setInterval(checkHere, 15e3)
 let seen = Date.now()
 setInterval(() => { if (up && !document.hidden) { if (Date.now() - seen > 60000) ws.close(); else if (Date.now() - seen > 20000) tx({ t: 'ping' }) } }, 25000)
 // Phones freeze background tabs and leave a dead socket behind, so check it on return.
@@ -109,7 +128,7 @@ const on = {
   commands(m) { if (m.id === id) commands = m.commands },
   key(m) { pushKey = m.key; keepPush() },
   subscribed(m) { if (m.test) toast('Test sent. It should arrive in a few seconds.') },
-  ask(m) { if (m.id === id) { if (panel === 'bar') close(); asks.push(m.ask); drawAsks(); navigator.vibrate?.(60) } },
+  ask(m) { if (m.id === id) { if (panel === 'bar') close(); asks.push(m.ask); drawAsks(); buzz(60) } },
   asked(m) { asks = asks.filter(a => a.id !== m.ask); $('cards').querySelector(`[data-ask="${m.ask}"]`)?.remove(); foot() },
   sent(m) { if (pending?.n !== m.n) return; pending = null; pics = []; files = []; $('text').value = ''; store.set('draft.' + (id || 'new'), ''); store.set('draft.new', ''); grow(); drawPics(); slim(); stick = true; paint() },
   conflict(m) {
@@ -125,7 +144,21 @@ const picks = () => { mode = store.get('mode', 'default'); model = store.get('mo
 let cmdErr = ''
 async function probe() { const c = cwd; cmdErr = ''; try { const r = await req('probe', { cwd: c }); if (c === cwd && !(st.live && commands.length)) commands = r } catch (e) { if (c === cwd) cmdErr = e.message; if (c === cwd && /^No such folder/.test(e.message) && c !== '~') { toast(`${short(c)} is gone, so new chats start in your home folder`); cwd = '~'; store.set('cwd', '~'); if (!id) hello(); paint(); return probe() } } if (c === cwd) { drawCmds(); menuDraw?.() } }
 const failSend = t => { pending = null; paint(); toast(t) }
-let tt; const toast = t => { $('toast').textContent = t; $('toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => { $('toast').hidden = true }, 5000) }
+// Popovers sit in the browser's top layer, so a message also shows over Settings and other panels. Opened again each time to be the topmost.
+const onTop = n => { try { if (n.matches(':popover-open')) n.hidePopover(); n.showPopover() } catch {} }
+let tt; const toast = t => { const n = $('toast'); n.textContent = t; n.hidden = false; onTop(n); clearTimeout(tt); tt = setTimeout(() => { n.hidden = true }, Math.min(9000, 3000 + String(t).length * 45)) }
+$('toast').onclick = e => { if (e.target === $('toast')) $('toast').hidden = true }
+// News from another chat while Pocket is in front of you: a banner that opens the chat.
+function note(m) {
+  if (!m.id || m.id === id && view() === 'chat') return
+  const box = $('notes'), drop = n => { if (n.gone) return; n.gone = true; clearTimeout(n.t); const end = () => { n.remove(); if (!box.children.length) try { box.hidePopover() } catch {} }; still() ? end() : n.animate([{}, { opacity: 0, transform: 'translateY(-10px) scale(.97)' }], { duration: 180, fill: 'forwards' }).onfinish = end }
+  for (const o of [...box.children]) if (o.dataset.id === m.id) { clearTimeout(o.t); o.remove() }
+  const x = el('button', { className: 'ic', onclick: () => drop(n) }, icon('M6 6l12 12M18 6L6 18')); x.setAttribute('aria-label', 'Dismiss')
+  const n = el('div', { className: 'nb' + (m.kind === 'ask' ? ' ask' : '') }, el('button', { className: 'nbt', onclick: () => { drop(n); close(); side(false); openChat(m.id) } }, clawd(m.kind === 'ask' ? 'wave' : 'stand'), el('span', {}, el('b', { textContent: m.title || 'Pocket' }), el('small', { textContent: m.body || '' }))), x)
+  n.dataset.id = m.id; box.prepend(n); while (box.children.length > 3) { clearTimeout(box.lastChild.t); box.lastChild.remove() }
+  onTop(box); const wait = () => { clearTimeout(n.t); n.t = setTimeout(() => drop(n), m.kind === 'ask' ? 15000 : 7000) }; wait(); n.onpointerenter = () => clearTimeout(n.t); n.onpointerleave = wait
+}
+const view = () => document.body.dataset.view || 'chat'
 
 // ---------- drawing the chat ----------
 const purify = html => DOMPurify.sanitize(html, { RETURN_DOM_FRAGMENT: true, FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select', 'iframe', 'svg', 'math', 'audio', 'video'], FORBID_ATTR: ['style', 'id', 'name'] })
@@ -197,6 +230,19 @@ function detail(name, i = {}) {
   if (name === 'Write') return el('pre', { textContent: i.file_path + '\n\n' + (i.content ?? '') })
   return el('pre', { textContent: Object.entries(i).map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v, null, 1)}`).join('\n') })
 }
+// How much of Claude's work a chat shows: replies only, a line for each step, or every step opened.
+const DEPTH = [['replies', 'Replies'], ['steps', 'Steps'], ['edits', 'Edits'], ['all', 'All']]
+// Whether a step stands open: all of them, or only changes to files.
+const opens = (d, v = depth()) => v === 'all' || v === 'edits' && !!d.edit
+const depth = () => store.get('detail', store.get('focus', false) ? 'replies' : 'steps')
+function setDepthOf(v) {
+  // What you are reading stays where it is while the steps around it come and go.
+  const box = $('scroll'), top = box.getBoundingClientRect().top + 60, mark = stick ? null : [...$('log').querySelectorAll('.msg,.user')].find(n => n.getBoundingClientRect().bottom > top), was = mark?.getBoundingClientRect().top
+  store.set('detail', v); store.set('focus', v === 'replies'); applyTheme()
+  for (const d of $('log').querySelectorAll('details')) { const o = opens(d, v); if (o) d.fillIn?.(); d.open = o }
+  if (stick) bottom(); else if (mark) box.scrollTop += (mark.getBoundingClientRect().top - was) / (box.currentCSSZoom || 1)
+  pin()
+}
 let quietAdd = false
 function add(items) {
   const log = $('log'), made = []; log.querySelector('.hello')?.remove()
@@ -211,10 +257,11 @@ function add(items) {
       turn = el('div', { className: 'turn' }); log.append(turn); put(b); if (i.at) put(el('time', { className: 'when', textContent: clock(i.at) }))
     } else if (i.k === 'text') put(reply1(i))
     else if (i.k === 'note') put(el('div', { className: 'note' + (i.err ? ' err' : ''), textContent: i.text }))
-    else if (i.k === 'think') put(el('details', { className: 'think' }, el('summary', {}, el('span', { textContent: 'Thought' })), el('div', { textContent: i.text })))
+    else if (i.k === 'think') put(el('details', { className: 'think', open: depth() === 'all' }, el('summary', {}, el('span', { textContent: 'Thought' })), el('div', { textContent: i.text })))
     else if (i.k === 'tool') {
       const [a, b] = label(i.name, i.input), d = el('details', { className: 'run' }, el('summary', {}, el('b', { textContent: a }), el('span', { textContent: b || '' })))
-      d.addEventListener('toggle', () => { if (d.open && !d.filled) { d.filled = 1; d.append(detail(i.name, i.input)); const f = i.input?.file_path || i.input?.notebook_path; if (f) d.append(btn('sec', 'Open file', () => fileSheet(f))); if (d.result) d.append(el('pre', { textContent: d.result })); if (d.agent) d.append(btn('sec', 'Open transcript', () => jobView(d.agent, i.input?.description))) } })
+      d.fillIn = () => { if (!d.filled) { d.filled = 1; d.append(detail(i.name, i.input)); const f = i.input?.file_path || i.input?.notebook_path; if (f) d.append(btn('sec', 'Open file', () => fileSheet(f))); if (d.result) d.append(el('pre', { textContent: d.result })); if (d.agent) d.append(btn('sec', 'Open transcript', () => jobView(d.agent, i.input?.description))) } }
+      d.addEventListener('toggle', () => { if (d.open) d.fillIn() }); d.edit = /^(Edit|MultiEdit|Write|NotebookEdit)$/.test(i.name); if (opens(d)) { d.fillIn(); d.open = true }
       tools.set(i.id, d); put(d)
     } else if (i.k === 'result') {
       const d = tools.get(i.id); if (!d) continue
@@ -313,7 +360,7 @@ function drawHome() {
 let usageBusy = false
 async function homeUsage(any) {
   if (usageBusy || !up || !any && !$('homeIn') || Date.now() - (store.get('usage', null)?.at || 0) < 5 * 60e3) return
-  usageBusy = true; try { const u = await req('usage', { cwd }); store.set('usage', { at: Date.now(), limits: u.limits }); drawHome(); M.drawStats() } catch {} usageBusy = false
+  usageBusy = true; try { const u = await req('usage', { cwd }); store.set('usage', { at: Date.now(), limits: u.limits }); drawHome(); if ($('set').open && inCc() && setPage === 'quick') redraw(); M.drawStats() } catch {} usageBusy = false
 }
 setInterval(() => { if (!document.hidden && $('homeIn')) { drawHome(); homeUsage() } }, 60e3)
 const short = p => String(p || '').replace(/^\/home\/[^/]+(?=\/|$)/, '~')
@@ -378,10 +425,20 @@ let findT; $('search').oninput = () => { inText = null; drawList(); clearTimeout
 const side = o => { document.body.classList.toggle('side', o); if (o) { tx({ t: 'list' }); document.activeElement?.blur() } }
 // On a laptop the chat list can be folded away. The choice is kept in this browser.
 const roomy = matchMedia('(min-width:1000px)')
-function fold(o, focus = true) { store.set('slim', o); document.documentElement.classList.toggle('slim', o); if (o) document.body.classList.remove('side'); else tx({ t: 'list' }); if (focus) $(o ? 'menu' : 'fold').focus({ preventScroll: true }) }
+// Modern: files must not squeeze the chat. When all three do not fit, the chat list steps aside until files close, unless you bring it back.
+let keepList = false
+function room() {
+  if (!filesOn) keepList = false
+  const root = document.documentElement, z = root.currentCSSZoom || parseFloat(root.style.zoom) || 1, size = store.get('chatWidth', 'm'), cw = parseFloat(LOOK.SIZES.width[size]) || 820
+  window.tuck = filesOn && wide.matches && isModern() && filesPos() === 'right' && size !== 'f' && !keepList && innerWidth / z - 600 < cw
+  root.classList.toggle('slim', store.get('slim', false) || window.tuck)
+}
+addEventListener('resize', () => room()); addEventListener('pocket-look', () => room())
+function fold(o, focus = true) { if (!o && window.tuck) { keepList = true; window.tuck = false } store.set('slim', o); document.documentElement.classList.toggle('slim', o); if (o) document.body.classList.remove('side'); else tx({ t: 'list' }); if (focus) $(o ? 'menu' : 'fold').focus({ preventScroll: true }) }
 $('fold').onclick = () => fold(true)
-addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b' && roomy.matches && !document.querySelector('dialog[open]')) { e.preventDefault(); fold(!store.get('slim', false), false) } })
-$('menu').onclick = () => roomy.matches ? fold(false) : side(true); $('scrim').onclick = () => { side(false); if (!wide.matches) showFiles(false) }
+addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b' && roomy.matches && !document.querySelector('dialog[open]')) { e.preventDefault(); fold(!document.documentElement.classList.contains('slim'), false) } })
+// From the button the chat list rises from the bottom; a swipe from the edge still brings it from the side.
+$('menu').onclick = () => { if (roomy.matches) return fold(false); if (!document.body.classList.contains('side')) { const d = $('drawer'); d.style.transition = 'none'; document.body.classList.add('up'); void d.offsetWidth; d.style.transition = '' } side(true) }; $('scrim').onclick = () => { side(false); if (!wide.matches) showFiles(false) }
 
 function reset() { jobs = []; drawJobs();  shownChat = null; picked = false;  store.set('draft.' + (id || 'new'), $('text').value); asks = []; commands = []; tools.clear(); partial = null; st = {}; where = null; loaded = 0; stick = true; pics = []; files = []; marks = []; $('cards').replaceChildren(); $('live').replaceChildren(); drawPics() }
 function openChat(to, push = true) {
@@ -398,7 +455,13 @@ function newChat(push = true) {
   $('text').value = store.get('draft.new', ''); grow(); hello(); drawList(); paint()
 }
 $('new').onclick = $('new2').onclick = $('home').onclick = () => newChat()
-addEventListener('popstate', () => { side(false); close(); const h = location.hash.slice(1); h ? openChat(h, false) : newChat(false) })
+addEventListener('popstate', e => {
+  // Settings on a phone have their own steps in the history, so going back goes one page back in them.
+  if (skipPop) { skipPop = false; return }
+  const n = e.state?.set || 0
+  if (setDepth) { if (n && n < setDepth) { setDepth = n; return goPage('quick', -1) } setDepth = 0; return close() }
+  if (n) return history.back()     // a step left behind by settings that are closed
+  side(false); close(); const h = location.hash.slice(1); h ? openChat(h, false) : newChat(false) })
 
 // ---------- bottom sheets ----------
 // A panel opened from the message bar grows out of the bar itself. Others open over the page.
@@ -499,10 +562,10 @@ function effortBar(m) {
   const set = v => { cur = v; words(); const p = Math.max(0, all.indexOf(shown())) / n; at(p); light(p) }
   const save = () => { clearTimeout(t); t = setTimeout(() => { if (cur !== effort) tune({ effort: cur }, true) }, 200) }
   const from = e => { const b = bar.down?.box || bar.getBoundingClientRect(), k = (b.width / bar.offsetWidth || 1) * 22; return Math.min(1, Math.max(0, (e.clientX - b.left - k) / (b.width - 2 * k))) }
-  const drag = e => { bar.classList.remove('auto'); const p = from(e), v = all[Math.round(p * n)]; if (v !== cur) { cur = v; words(); light(all.indexOf(v) / n); navigator.vibrate?.(8) } at(p) }
-  bar.onpointerdown = e => { if (e.button) return; bar.setPointerCapture(e.pointerId); bar.down = { x: e.clientX, moved: false, box: bar.getBoundingClientRect() } }
+  const notch = ratchet(28), drag = e => { bar.classList.remove('auto'); const p = from(e), v = all[Math.round(p * n)]; if (v !== cur) { cur = v; words(); light(all.indexOf(v) / n); buzz(SNAP) } notch(p); at(p) }
+  bar.onpointerdown = e => { if (e.button) return; bar.setPointerCapture(e.pointerId); notch(null); bar.down = { x: e.clientX, moved: false, box: bar.getBoundingClientRect() } }
   bar.onpointermove = e => { if (!bar.down) return; if (!bar.down.moved && Math.abs(e.clientX - bar.down.x) < 5) return; bar.down.moved = true; bar.classList.add('drag'); drag(e) }
-  bar.onpointerup = e => { if (!bar.down) return; const p = from(e); bar.classList.remove('drag'); bar.down = null; set(all[Math.round(p * n)]); save() }
+  bar.onpointerup = e => { if (!bar.down) return; const p = from(e); if (!bar.down.moved) buzz(SNAP); bar.classList.remove('drag'); bar.down = null; set(all[Math.round(p * n)]); save() }
   bar.onpointercancel = () => { if (!bar.down) return; const moved = bar.down.moved; bar.down = null; bar.classList.remove('drag'); set(cur); if (moved) save() }
   bar.onkeydown = e => { const i = all.indexOf(shown()), to = !cur ? 0 : { ArrowRight: i + 1, ArrowUp: i + 1, ArrowLeft: i - 1, ArrowDown: i - 1, Home: 0, End: n }[e.key]; if (to == null || !/^(Arrow|Home|End)/.test(e.key)) return; e.preventDefault(); set(all[Math.min(n, Math.max(0, to))]); save() }
   set(cur); if (!bar.style.length) at(0)
@@ -521,7 +584,7 @@ function wheel(l) {
   let was = -1, held = false; w.ontouchstart = () => { held = true }; w.ontouchend = w.ontouchcancel = () => { held = false; clearTimeout(t); t = setTimeout(end, 160) }
   const end = () => { rest(); if (pick && pick.value !== l[at()].value) tune({ model: pick.value }) }; let pick = null
   // A closed panel scrolls back to its start by itself; that is not a choice.
-  w.onscroll = () => { if (!set || !w.offsetHeight || !panel) return; turn(); const i = Math.round(w.scrollTop / H); pick = l[mod(i)]; if (i !== was) navigator.vibrate?.(4); was = i; clearTimeout(t); t = setTimeout(end, 160) }
+  w.onscroll = () => { if (!set || !w.offsetHeight || !panel) return; turn(); const i = Math.round(w.scrollTop / H); pick = l[mod(i)]; if (i !== was) buzz(12); was = i; clearTimeout(t); t = setTimeout(end, 160) }
   w.onkeydown = e => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d) { e.preventDefault(); to(Math.round(w.scrollTop / H) + d) } }
   requestAnimationFrame(() => { w.scrollTop = (N + at()) * H; turn(); requestAnimationFrame(() => { set = true }) }); return el('div', { className: 'wbox' }, about, w)
 }
@@ -560,16 +623,41 @@ function matchVs() {
   model = known(useLast ? l.model : vs.model); effort = useLast ? l.effort : vsEffort(model); fast = vs.fast; think = vs.think
 }
 
+// ---------- stay awake: the screen stays on while Claude works in the open chat ----------
+const canWake = 'wakeLock' in navigator
+let lock = null, locking = false
+async function wake() {
+  if (!canWake || locking) return
+  const want = () => store.get('awake', false) && !!st.busy && !document.hidden
+  if (want() === !!lock) return
+  locking = true
+  try { if (lock) { const l = lock; lock = null; await l.release() } else { const l = await navigator.wakeLock.request('screen'); lock = l; l.addEventListener('release', () => { if (lock === l) lock = null }) } } catch {}
+  locking = false; if (!want() && lock) wake()
+}
+document.addEventListener('visibilitychange', () => wake())
+
 // ---------- notifications ----------
 let pushKey = null, reg = null
 const canPush = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
 const prefs = () => ({ ask: true, done: true, other: false, ...store.get('push', {}) })
 const pushOn = () => canPush && store.get('pushOn', false) && Notification.permission === 'granted'
-const bell = () => { $('bell').lastElementChild.textContent = pushOn() ? 'On' : 'Off' }
+const LEVELS = [['none', 'None'], ['ask', 'Important'], ['all', 'All']]
+const level = () => !pushOn() ? 'none' : prefs().done ? 'all' : 'ask'
+const setLevel = v => {
+  if (!canPush) return settings('alerts')
+  if (v === 'none') return setPush(false)
+  store.set('push', { ...prefs(), ask: true, done: v === 'all' }); pushOn() ? (keepPush(), redraw()) : setPush(true)
+}
+const quiet = () => store.get('quiet', false)
+const setQuiet = async v => { store.set('quiet', v); try { await LOOK.idb.set('quiet', v) } catch { toast('This browser could not save that') } if ($('set').open) redraw() }
+const bellPic = () => level() === 'none' ? 'bell-slash' : quiet() ? 'bell' : 'bell-ringing'
+const levelSeg = () => segment('Notifications', LEVELS, level, setLevel)
+const bell = () => { $('bell').lastElementChild.textContent = { none: 'Off', ask: 'Important', all: 'All' }[level()] }
 const swReady = canPush ? navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(r => { reg = r; clearNotes(); return r }) : Promise.reject(new Error('No push'))
 swReady.catch(() => {})
-if (canPush) navigator.serviceWorker.addEventListener('message', e => { if (e.data?.open && e.data.open !== id) { close(); side(false); openChat(e.data.open) } })
-async function clearNotes() { if (reg && !document.hidden && id) for (const x of await reg.getNotifications({ tag: id })) x.close() }
+if (canPush) navigator.serviceWorker.addEventListener('message', e => { if (e.data?.note) return note(e.data.note); if (e.data?.open && e.data.open !== id) { close(); side(false); openChat(e.data.open) } })
+// Takes away notifications that are dealt with: this chat, and chats read or answered on another device.
+async function clearNotes() { if (reg && !document.hidden) for (const x of await reg.getNotifications()) { const s = list.find(s => s.id === x.tag); if (x.tag === id || s && !s.asks && !s.unread && !s.where) x.close() } }
 const keyBytes = k => Uint8Array.from(atob(k.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
 async function getSub() {
   const r = await swReady, old = await r.pushManager.getSubscription(), key = keyBytes(pushKey)
@@ -591,9 +679,10 @@ async function setPush(on, test) {
 function alerts() {
   if (!canPush) return [card(el('p', { className: 'say', textContent: /iPhone|iPad/.test(navigator.userAgent) ? 'On iPhone, notifications work only from the Home Screen. Tap Share, then Add to Home Screen, and open Pocket from there.' : 'This browser does not support notifications.' }))]
   const on = pushOn(), p = prefs(), set = k => v => { store.set('push', { ...p, [k]: v }); keepPush(); redraw() }
-  return [card(toggle('Notify this device', 'Works while Pocket is closed', on, v => setPush(v, v)), on ? line('Test', 'Sends one notification now', btn('mini', 'Send a test', () => setPush(true, true))) : null),
-    h3('Tell me when'), card(toggle('Claude needs you', 'Permissions, questions and plans', p.ask, set('ask'), !on), toggle('Claude is finished', 'A reply is ready', p.done, set('done'), !on),
-      toggle('Chats outside Pocket', 'The same alerts for VS Code and terminal chats', p.other, set('other'), !on))]
+  return [card(line('Notify me', { none: 'Nothing on this device', ask: 'Only when Claude needs you: permissions, questions and plans', all: 'When Claude needs you, and when a reply is ready' }[level()], levelSeg()),
+      on ? line('Sound', quiet() ? 'They appear without a sound or vibration' : 'They use the notification sound of the phone', segment('Notification sound', [[true, 'Silent'], [false, 'Sound']], quiet, setQuiet)) : null,
+      on ? line('Test', 'Sends one notification now', btn('mini', 'Send a test', () => setPush(true, true))) : null),
+    card(toggle('Chats outside Pocket too', 'The same for VS Code and terminal chats', p.other, set('other'), !on))]
 }
 $('bell').onclick = () => settings('alerts')
 
@@ -602,8 +691,20 @@ const h3 = t => el('h3', { textContent: t })
 const card = (...k) => el('div', { className: 'card' }, ...k.filter(Boolean))
 const line = (t, d, ...c) => el('div', { className: 'line' }, el('span', { className: 'lbl' }, t, d ? el('small', { textContent: d }) : null), ...c.filter(Boolean))
 function segment(name, options, get, set) {
-  const bs = options.map(([v, t]) => el('button', { textContent: t, onclick: () => { set(v); draw(v) } })), d = el('div', { className: 'segm' }, ...bs); d.style.setProperty('--n', options.length); d.setAttribute('role', 'group'); d.setAttribute('aria-label', name)
-  const draw = (v = get()) => { const i = Math.max(0, options.findIndex(o => o[0] === v)); d.style.setProperty('--i', i); bs.forEach((b, k) => b.setAttribute('aria-pressed', k === i)) }
+  let slid = false, from = null
+  const n = options.length, bs = options.map(([v, t]) => el('button', { textContent: t, onclick: () => { if (slid) { slid = false; return } set(v); draw(v) } })), d = el('div', { className: 'segm' }, ...bs); d.style.setProperty('--n', n); d.setAttribute('role', 'group'); d.setAttribute('aria-label', name)
+  const mark = i => bs.forEach((b, k) => b.setAttribute('aria-pressed', k === i))
+  const draw = (v = get()) => { const i = Math.max(0, options.findIndex(o => o[0] === v)); d.style.setProperty('--i', i); mark(i) }
+  // The highlight can also be dragged. It follows the finger, clicks at each choice, and counts when you let go.
+  const notch = ratchet(18), at = () => Math.max(0, bs.findIndex(b => b.getAttribute('aria-pressed') === 'true'))
+  d.addEventListener('pointerdown', e => { if (e.button) return; slid = false; from = { x: e.clientX, i: at(), k: at(), on: false }; notch(null) })
+  d.addEventListener('pointermove', e => {
+    if (!from) return; const w = d.getBoundingClientRect().width / n, dx = e.clientX - from.x
+    if (!from.on) { if (Math.abs(dx) < 7) return; from.on = true; d.setPointerCapture(e.pointerId); d.classList.add('drag') }
+    const p = Math.max(0, Math.min(n - 1, from.i + dx / w)), k = Math.round(p); d.style.setProperty('--i', p); if (k !== from.k) { from.k = k; mark(k); buzz(SNAP) } notch(p / (n - 1))
+  })
+  const end = ok => { if (!from) return; const f = from; from = null; if (!f.on) return; d.classList.remove('drag'); slid = true; setTimeout(() => { slid = false }, 60); const k = ok ? f.k : f.i; d.style.setProperty('--i', k); mark(k); if (k !== f.i) set(options[k][0]) }
+  d.addEventListener('pointerup', () => end(true)); d.addEventListener('pointercancel', () => end(false))
   draw(); return d
 }
 const flip = (t, d, get, set) => { const b = toggle(t, d, get(), () => { const v = !get(); set(v); b.setAttribute('aria-checked', v) }); return b }
@@ -617,11 +718,23 @@ function range(t, get, set, min, max, step, unit) {
 const pick = (accept, f) => { const i = el('input', { type: 'file', accept }); i.onchange = () => i.files[0] && f(i.files[0]); i.click() }
 const isGlass = () => store.get('style', 'app') === 'r1ytm'
 // Change the look: the page fades to the new colours.
-const look = (k, v, again) => { const go = () => { store.set(k, v); applyTheme(); if (again) redraw() }; document.startViewTransition && !still() ? document.startViewTransition(go) : go() }
+// A colour flows over the whole page: the page is recoloured once, and a picture of the old one fades out over it.
+let tinting = null, tinted = 0
+const look = (k, v, again) => { const tint = k === 'colour' || k === 'shade' && v !== true && v !== false, go = () => { store.set(k, v); applyTheme(); if (again) redraw() }; if (!document.startViewTransition || still() || !tint && $('set').open && inCc()) return go()
+  const t = document.startViewTransition(go), root = document.documentElement; t.ready.catch(() => {}); if (!tint) return
+  tinting = t; root.classList.add('flow'); t.finished.catch(() => {}).then(() => { tinted = performance.now(); if (tinting === t) { tinting = null; root.classList.remove('flow') } }) }
+// While it flows the browser gives every tap to the page as a whole. Finish at once and pass the tap on to what lies under the finger.
+addEventListener('click', e => {
+  if (!tinting && performance.now() - tinted > 600 || !e.isTrusted || e.target !== document.documentElement) return     // the finger may lift just after the end
+  const x = e.clientX, y = e.clientY, t = tinting; e.stopPropagation(); t?.skipTransition()
+  Promise.resolve(t?.finished).catch(() => {}).then(() => requestAnimationFrame(() => document.elementFromPoint(x, y)?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y }))))
+}, true)
+// A ready colour takes the place of a shade or accent of your own.
+const colourIn = k => { const c = { ...store.get('colors', {}) }; delete c.accent; store.set('colors', c); store.set('shade', null); look('colour', k, true) }
 const part = (k, d) => ({ ...d, ...store.get(k, {}) })
 // Modern has glass too, when it is switched on.
 const isModern = () => store.get('style', 'app') === 'app', frosted = () => 'glass' in document.documentElement.dataset, frost = () => flip('Glass', '', frosted, v => { look('mglass', v, true) })
-const glassOnly = () => isGlass() ? null : isModern() ? card(frost()) : card(line('Not in the Classic design', '', btn('mini', 'Use r1ytm', () => { store.set('colour', null); look('style', 'r1ytm', true) })))
+const glassOnly = () => isGlass() ? null : isModern() ? card(frost()) : card(line('Not in the Classic design', '', btn('mini', 'Use r1ytm', () => { look('style', 'r1ytm', true) })))
 
 // A small Pocket in the colours of a theme.
 function preview(key) {
@@ -637,7 +750,7 @@ function preview(key) {
 function themesPage() {
   const glass = isGlass(), cur = LOOK.palette().key, tiles = el('div', { className: 'tiles' })
   for (const [k, [n]] of Object.entries(LOOK.COLOURS)) {
-    const t = el('button', { className: 'tile' + (k === cur ? ' on' : ''), onclick: () => { for (const x of tiles.children) x.classList.toggle('on', x === t); look('colour', k, true) } }, preview(k), el('span', { className: 'nm', textContent: n }))
+    const t = el('button', { className: 'tile' + (k === cur ? ' on' : ''), onclick: () => { for (const x of tiles.children) x.classList.toggle('on', x === t); colourIn(k) } }, preview(k), el('span', { className: 'nm', textContent: n }))
     t.setAttribute('aria-pressed', k === cur); tiles.append(t)
   }
   const p = LOOK.palette(), mine = store.get('colors', {})
@@ -647,18 +760,18 @@ function themesPage() {
     inp.oninput = () => { store.set('colors', { ...store.get('colors', {}), [k]: inp.value }); applyTheme(); undo.style.visibility = '' }
     return line(n, d, el('div', { className: 'cols' }, undo, inp))
   }
-  return [card(line('Design', '', segment('Design', [['app', 'Modern'], ['claude', 'Classic'], ['r1ytm', 'r1ytm']], () => store.get('style', 'app'), v => { store.set('colour', null); look('style', v, true) })),
+  return [card(line('Design', '', designSeg()),
       glass ? null : line('Brightness', '', segment('Brightness', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], () => store.get('theme', 'auto'), v => look('theme', v, true))),
-      isModern() ? frost() : null, flip('Pure black', '', () => store.get('oled', false), v => look('oled', v, true))),
+      flip('Pure black', '', () => store.get('oled', false), v => look('oled', v, true))),
     h3('Colour themes'), card(tiles),
     h3('Your colours'), card(colour('accent', 'Accent', ''), colour('text', 'Text', ''), colour('tint', glass ? 'Glass tint' : 'Surfaces', ''), colour('base', 'Page', ''))]
 }
-function glassPage() {
+function glassPart() {
   const g = (k, v) => { store.set('glass', { ...part('glass', LOOK.GLASS), [k]: v }); applyTheme() }, G = part('glass', LOOK.GLASS)
   const c = card(range('Opacity', () => G.alpha, v => g('alpha', v), 10, 95, 1, '%'), range('Blur', () => G.blur, v => g('blur', v), 0, 60, 1, 'px'), range('Colour boost', () => G.sat, v => g('sat', v), 100, 240, 5, '%'),
     range('Edge light', () => G.rim, v => g('rim', v), 0, 40, 1, '%'), isModern() ? null : range('Corner radius', () => G.radius, v => g('radius', v), 6, 30, 1, 'px'), line('Default glass', '', btn('mini', 'Reset', () => look('glass', {}, true))))
   if (!isGlass() && !frosted()) c.classList.add('dim')
-  return [glassOnly(), c]
+  return [h3('Glass'), glassOnly(), c]
 }
 function fontsPage() {
   const slot = (title, key, list, sample) => {
@@ -686,7 +799,7 @@ function fontsPage() {
     }); seg.redraw = () => { const i = ['default', 'google', 'device', 'file'].indexOf(f().kind); seg.style.setProperty('--i', i); [...seg.children].forEach((b, n) => b.setAttribute('aria-pressed', n === i)) }
     render(); return [h3(title), card(el('div', { className: 'line' }, seg), body)]
   }
-  return [...slot('Interface', 'ui', LOOK.GOOGLE, 'Menus, buttons and your messages'), ...slot('Replies', 'read', LOOK.GOOGLE, 'Claude’s answers read in this font'), ...slot('Code', 'code', LOOK.GOOGLE_CODE, 'const answer = 42 // code blocks'),
+  return [...sizes(), ...slot('Interface font', 'ui', LOOK.GOOGLE, 'Menus, buttons and your messages'), ...slot('Reply font', 'read', LOOK.GOOGLE, 'Claude’s answers read in this font'), ...slot('Code font', 'code', LOOK.GOOGLE_CODE, 'const answer = 42 // code blocks'),
     ]
 }
 function bgPage() {
@@ -705,55 +818,396 @@ function bgPage() {
   seg.redraw = () => { const i = ['theme', 'color', 'glows', 'image'].indexOf(B().kind); seg.style.setProperty('--i', i); [...seg.children].forEach((b, n) => b.setAttribute('aria-pressed', n === i)) }
   render()
   const c = card(el('div', { className: 'line' }, seg), body); const no = store.get('style', 'app') === 'claude'; if (no) c.classList.add('dim')
-  return [no ? card(line('Not in the Classic design', '', btn('mini', 'Use Modern', () => look('style', 'app', true)))) : null, c]
+  return [no ? card(line('Not in the Classic design', '', btn('mini', 'Use Modern', () => look('style', 'app', true)))) : null, c, ...(no ? [] : glassPart())]
+}
+const SZ = [['s', 'Small'], ['m', 'Normal'], ['l', 'Large'], ['x', 'Huge']], put1 = (k, v) => { store.set(k, v); applyTheme() }
+const setUi = v => { put1('uiSize', v); vh = 0; fit() }
+const textSize = () => line('Text', 'Replies and your messages', segment('Text size', SZ, () => store.get('textSize', 'm'), v => put1('textSize', v)))
+const sizes = () => [h3('Sizes'), card(textSize(), line('Code', '', segment('Code size', SZ, () => store.get('codeSize', 'm'), v => put1('codeSize', v))), line('Interface', 'Everything, buttons too', segment('Interface size', SZ, () => store.get('uiSize', 'm'), setUi)))]
+const designSeg = () => segment('Design', [['app', 'Modern'], ['claude', 'Classic'], ['r1ytm', 'r1ytm']], () => store.get('style', 'app'), v => { look('style', v, true) })
+const bright = () => isGlass() ? null : line('Brightness', '', segment('Brightness', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], () => store.get('theme', 'auto'), v => look('theme', v, true)))
+const detailSeg = () => line('Detail', 'How much of Claude’s work you see', segment('Detail', DEPTH, depth, setDepthOf))
+const saverNow = () => { const v = store.get('saver', 'auto'); return v === 'auto' && !M.canTell ? 'off' : v }, setSaver = v => { store.set('saver', v); M.setSaver(true) }
+const chatWidth = () => line('Chat width', '', segment('Chat width', [['n', 'Narrow'], ['m', 'Normal'], ['w', 'Wide'], ['f', 'Full']], () => store.get('chatWidth', 'm'), v => put1('chatWidth', v)))
+const narrow = matchMedia('(max-width:999px)')
+// Colour themes as dots, for a quick change. The one in use comes first when there is no room for all.
+function dots(n) {
+  const cur = LOOK.palette().key, all = Object.keys(LOOK.COLOURS), some = all.indexOf(cur) < n ? all.slice(0, n) : [cur, ...all.slice(0, n - 1)]
+  return el('div', { className: 'dots' }, ...some.map(k => { const [name, light, dark] = LOOK.COLOURS[k], b = el('button', { className: 'cdotb', title: name, onclick: () => colourIn(k) }), i = el('i'); i.style.background = document.documentElement.dataset.theme === 'light' ? light : dark; b.append(i); b.setAttribute('aria-label', name); b.setAttribute('aria-pressed', k === cur); return b }))
+}
+// The settings people change most, in one place.
+function quickPage() {
+  return [card(line('Design', '', designSeg()), bright(), line('Colour', LOOK.palette().name, dots(11))), card(textSize(), narrow.matches ? null : chatWidth()),
+    card(detailSeg(), canPush ? line('Notifications', 'Important: only when Claude needs you', levelSeg()) : null, isModern() ? frost() : null)]
 }
 function layoutPage() {
-  const set = (k, v) => { store.set(k, v); applyTheme() }
-  return [h3('Files'), card(line('Position', '', segment('Where files open', [['left', 'Left'], ['right', 'Right'], ['popup', 'Popup']], filesPos, v => { const was = filesOn; if (was) showFiles(false); store.set('filesPos', v); document.body.dataset.files = v; if (was && v !== 'popup') openFiles() })), flip('Hidden files', '', () => store.get('hidden', false), v => { store.set('hidden', v); if (filesOn) filesSheet(filesAt) })),
-    h3('Sizes'), card(
-      line('Text', '', segment('Text size', [['s', 'Small'], ['m', 'Normal'], ['l', 'Large'], ['x', 'Huge']], () => store.get('textSize', 'm'), v => set('textSize', v))),
-      line('Code', '', segment('Code size', [['s', 'Small'], ['m', 'Normal'], ['l', 'Large'], ['x', 'Huge']], () => store.get('codeSize', 'm'), v => set('codeSize', v))),
-      line('Interface', '', segment('Interface size', [['s', 'Small'], ['m', 'Normal'], ['l', 'Large'], ['x', 'Huge']], () => store.get('uiSize', 'm'), v => { set('uiSize', v); vh = 0; fit() })),
-      line('Chat width', '', segment('Chat width', [['n', 'Narrow'], ['m', 'Normal'], ['w', 'Wide'], ['f', 'Full']], () => store.get('chatWidth', 'm'), v => set('chatWidth', v)))),
-    h3('Phone'), card(flip('Tab bar', '', () => store.get('tabBar', true), v => { set('tabBar', v); foot() }), line('Status bar', '', segment('Status bar', [['shadow', 'Shadow'], ['glass', 'Glass'], ['clear', 'Clear']], () => store.get('sbar', 'shadow'), v => set('sbar', v)))),
-    h3('Chat'), card(flip('Hide the chat list', '', () => store.get('slim', false), v => set('slim', v)), flip('Always centre the message bar', 'Keeps it in the middle of the screen when sidebars are open', () => store.get('centre', false), v => set('centre', v)), flip('Shade behind the header', '', () => store.get('shade', true), v => { set('shade', v); pin() }), flip('Keep the prompt in view', '', () => store.get('pinPrompt', true), v => { set('pinPrompt', v); pin() }), flip('Focus view', 'Hide thinking and tool steps', () => store.get('focus', false), v => set('focus', v)),
-      line('Animations', '', segment('Animations', [['auto', 'System'], ['on', 'On'], ['off', 'Off']], () => store.get('motion', 'auto'), v => set('motion', v))),
-      line('Frame rate', '', segment('Frame rate', [['auto', 'Auto'], ['high', 'High'], ['60', '60 Hz']], () => store.get('rate', 'auto'), v => { store.set('rate', v); M.setRate() })),
-      line('Battery saver', '', segment('Battery saver', [['off', 'Off'], ...(M.canTell ? [['auto', 'Auto']] : []), ['on', 'On']], () => { const v = store.get('saver', 'auto'); return v === 'auto' && !M.canTell ? 'off' : v }, v => { store.set('saver', v); M.setSaver(true) }))),
-    h3('Model'), card(flip('Match VS Code', '', matching, v => { store.set('follow', v); if (v) { picked = false; matchVs() } else if (!st.live) { store.set('model', model); store.set('effort', effort); store.set('fast', fast); store.set('think', think) } paint() }))]
+  const wide = [h3('Chat'), card(chatWidth(), flip('Hide the chat list', 'Ctrl+B', () => store.get('slim', false), v => put1('slim', v)), flip('Always centre the message bar', 'Keeps it in the middle of the screen when sidebars are open', () => store.get('centre', false), v => put1('centre', v)))]
+  const phone = [h3('Phone'), card(flip('Tab bar', '', () => store.get('tabBar', true), v => { put1('tabBar', v); foot() }), line('Status bar', '', segment('Status bar', [['shadow', 'Shadow'], ['glass', 'Glass'], ['clear', 'Clear']], () => store.get('sbar', 'shadow'), v => put1('sbar', v))))]
+  return [...(narrow.matches ? phone : wide), h3('Files'), card(inCc() ? null : line('Position', '', segment('Where files open', [['left', 'Left'], ['right', 'Right'], ['popup', 'Popup']], filesPos, v => { const was = filesOn; if (was) showFiles(false); store.set('filesPos', v); document.body.dataset.files = v; room(); if (was && v !== 'popup') openFiles() })), flip('Hidden files', 'Names that start with a dot', () => store.get('hidden', false), v => { store.set('hidden', v); if (filesOn) filesSheet(filesAt) }))]
 }
-const PAGES = [['themes', 'Themes', themesPage], ['glass', 'Glass', glassPage], ['fonts', 'Fonts', fontsPage], ['background', 'Background', bgPage], ['layout', 'Layout', layoutPage], ['connectors', 'Connectors', () => M.connectors()], ['alerts', 'Alerts', alerts]]
-let setPage = 'themes', pageT = 0
-function redraw() { if ($('set').open) drawPage(true) }
+function chatPage() {
+  return [h3('Reading'), card(detailSeg(), flip('Keep the prompt in view', 'Your message stays on top while you read its answer', () => store.get('pinPrompt', true), v => { put1('pinPrompt', v); pin() }), flip('Shade behind the header', '', () => store.get('shade', true), v => { put1('shade', v); pin() })),
+    h3('New chats'), card(flip('Match VS Code', 'Use the model and effort set there', matching, v => { store.set('follow', v); if (v) { picked = false; matchVs() } else if (!st.live) { store.set('model', model); store.set('effort', effort); store.set('fast', fast); store.set('think', think) } paint() })), ...(inCc() ? layoutPage() : [])]
+}
+const motionPage = () => [canBuzz ? card(flip('Haptic feedback', 'Small vibrations when you tap, slide, send, and when Claude finishes or needs you', () => store.get('haptics', false), setBuzz),
+  line('Strength', '', segment('Haptic strength', [['l', 'Light'], ['m', 'Medium'], ['s', 'Strong']], () => store.get('force', 'm'), v => { store.set('force', v); buzz([18, 60, 18]) })),
+  line('Test', 'A buzz of 1.5 seconds. If you feel nothing, the phone blocks it: turn off Do Not Disturb and silent mode, and turn on touch feedback in the phone’s vibration settings', btn('mini', 'Buzz', () => setTimeout(() => { if (!navigator.vibrate(1500)) toast('The browser refused to vibrate') }, 60)))) : null, card(line('Animations', '', segment('Animations', [['auto', 'System'], ['on', 'On'], ['off', 'Off']], () => store.get('motion', 'auto'), v => put1('motion', v))),
+  line('Frame rate', '', segment('Frame rate', [['auto', 'Auto'], ['high', 'High'], ['60', '60 Hz']], () => store.get('rate', 'auto'), v => { store.set('rate', v); M.setRate() })),
+  line('Battery saver', 'Solid surfaces and fewer effects', segment('Battery saver', [['off', 'Off'], ...(M.canTell ? [['auto', 'Auto']] : []), ['on', 'On']], saverNow, setSaver)))]
+// key, name, page
+const PAGES = [['quick', 'Quick settings', quickPage],
+  ['look', 'Look', themesPage],
+  ['background', 'Background', bgPage],
+  ['text', 'Text', fontsPage],
+  ['layout', 'Layout', layoutPage],
+  ['chat', 'Chat', chatPage],
+  ['alerts', 'Notifications', alerts],
+  ['motion', 'Motion and battery', motionPage],
+  ['connectors', 'Connectors', () => M.connectors()],
+  ['action', 'Custom button', () => actionPage(), true]]   // true: not in the side list
+
+// ---------- settings on a phone, in the Modern design: a sheet ----------
+const inCc = () => isModern() && narrow.matches
+// Icons of the sheet: Phosphor (MIT licence, phosphoricons.com). ~ marks the soft layer of a two-tone icon.
+const PH = { 'bell-ringing': ['~M208,192H48a8,8,0,0,1-6.88-12C47.71,168.6,56,147.81,56,112a72,72,0,0,1,144,0c0,35.82,8.3,56.6,14.9,68A8,8,0,0,1,208,192Z', 'M224,71.1a8,8,0,0,1-10.78-3.42,94.13,94.13,0,0,0-33.46-36.91,8,8,0,1,1,8.54-13.54,111.46,111.46,0,0,1,39.12,43.09A8,8,0,0,1,224,71.1ZM35.71,72a8,8,0,0,0,7.1-4.32A94.13,94.13,0,0,1,76.27,30.77a8,8,0,1,0-8.54-13.54A111.46,111.46,0,0,0,28.61,60.32,8,8,0,0,0,35.71,72Zm186.1,103.94A16,16,0,0,1,208,200H167.2a40,40,0,0,1-78.4,0H48a16,16,0,0,1-13.79-24.06C43.22,160.39,48,138.28,48,112a80,80,0,0,1,160,0C208,138.27,212.78,160.38,221.81,175.94ZM150.62,200H105.38a24,24,0,0,0,45.24,0ZM208,184c-10.64-18.27-16-42.49-16-72a64,64,0,0,0-128,0c0,29.52-5.38,53.74-16,72Z'],
+  'bell-slash': ['~M208,192H48a8,8,0,0,1-6.88-12C47.71,168.6,56,139.81,56,104a72,72,0,0,1,144,0c0,35.82,8.3,64.6,14.9,76A8,8,0,0,1,208,192Z', 'M53.92,34.62A8,8,0,1,0,42.08,45.38L58.82,63.8A79.59,79.59,0,0,0,48,104c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.8a40,40,0,0,0,78.4,0h15.44l19.44,21.38a8,8,0,1,0,11.84-10.76ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216ZM48,184c7.7-13.24,16-43.92,16-80a63.65,63.65,0,0,1,6.26-27.62L168.09,184Zm166-4.73a8.13,8.13,0,0,1-2.93.55,8,8,0,0,1-7.44-5.08C196.35,156.19,192,129.75,192,104A64,64,0,0,0,96.43,48.31a8,8,0,0,1-7.9-13.91A80,80,0,0,1,208,104c0,35.35,8.05,58.59,10.52,64.88A8,8,0,0,1,214,179.25Z'],
+ 'paperclip': ['~M180.75,104.75,204,128l-82.06,81.94a48,48,0,0,1-67.88-67.88L153.37,41.37a32,32,0,0,1,45.26,45.26Z', 'M209.66,122.34a8,8,0,0,1,0,11.32l-82.05,82a56,56,0,0,1-79.2-79.21L147.67,35.73a40,40,0,1,1,56.61,56.55L105,193A24,24,0,1,1,71,159L154.3,74.38A8,8,0,1,1,165.7,85.6L82.39,170.31a8,8,0,1,0,11.27,11.36L192.93,81A24,24,0,1,0,159,47L59.76,147.68a40,40,0,1,0,56.53,56.62l82.06-82A8,8,0,0,1,209.66,122.34Z'],
+  'at': ['~M224,128a96,96,0,1,1-96-96A96,96,0,0,1,224,128Z', 'M128,24a104,104,0,0,0,0,208c21.51,0,44.1-6.48,60.43-17.33a8,8,0,0,0-8.86-13.33C166,210.38,146.21,216,128,216a88,88,0,1,1,88-88c0,26.45-10.88,32-20,32s-20-5.55-20-32V88a8,8,0,0,0-16,0v4.26a48,48,0,1,0,5.93,65.1c6,12,16.35,18.64,30.07,18.64,22.54,0,36-17.94,36-48A104.11,104.11,0,0,0,128,24Zm0,136a32,32,0,1,1,32-32A32,32,0,0,1,128,160Z'],
+  'folder': ['~M128,80H32V56a8,8,0,0,1,8-8H92.69a8,8,0,0,1,5.65,2.34Z', 'M216,72H131.31L104,44.69A15.86,15.86,0,0,0,92.69,40H40A16,16,0,0,0,24,56V200.62A15.4,15.4,0,0,0,39.38,216H216.89A15.13,15.13,0,0,0,232,200.89V88A16,16,0,0,0,216,72ZM92.69,56l16,16H40V56ZM216,200H40V88H216Z'],
+  'terminal-window': ['~M224,56V200a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V56a8,8,0,0,1,8-8H216A8,8,0,0,1,224,56Z', 'M128,128a8,8,0,0,1-3,6.25l-40,32a8,8,0,1,1-10-12.5L107.19,128,75,102.25a8,8,0,1,1,10-12.5l40,32A8,8,0,0,1,128,128Zm48,24H136a8,8,0,0,0,0,16h40a8,8,0,0,0,0-16Zm56-96V200a16,16,0,0,1-16,16H40a16,16,0,0,1-16-16V56A16,16,0,0,1,40,40H216A16,16,0,0,1,232,56ZM216,200V56H40V200H216Z'],
+  'terminal': ['~M216,80V192H40V64H200A16,16,0,0,1,216,80Z', 'M117.31,134l-72,64a8,8,0,1,1-10.63-12L100,128,34.69,70A8,8,0,1,1,45.32,58l72,64a8,8,0,0,1,0,12ZM216,184H120a8,8,0,0,0,0,16h96a8,8,0,0,0,0-16Z'],
+  'note-pencil': ['~M200,88l-72,72H96V128l72-72Z', 'M229.66,58.34l-32-32a8,8,0,0,0-11.32,0l-96,96A8,8,0,0,0,88,128v32a8,8,0,0,0,8,8h32a8,8,0,0,0,5.66-2.34l96-96A8,8,0,0,0,229.66,58.34ZM124.69,152H104V131.31l64-64L188.69,88ZM200,76.69,179.31,56,192,43.31,212.69,64ZM224,128v80a16,16,0,0,1-16,16H48a16,16,0,0,1-16-16V48A16,16,0,0,1,48,32h80a8,8,0,0,1,0,16H48V208H208V128a8,8,0,0,1,16,0Z'],
+  'clock-counter-clockwise': ['~M216,128a88,88,0,1,1-88-88A88,88,0,0,1,216,128Z', 'M136,80v43.47l36.12,21.67a8,8,0,0,1-8.24,13.72l-40-24A8,8,0,0,1,120,128V80a8,8,0,0,1,16,0Zm-8-48A95.44,95.44,0,0,0,60.08,60.15C52.81,67.51,46.35,74.59,40,82V64a8,8,0,0,0-16,0v40a8,8,0,0,0,8,8H72a8,8,0,0,0,0-16H49c7.15-8.42,14.27-16.35,22.39-24.57a80,80,0,1,1,1.66,114.75,8,8,0,1,0-11,11.64A96,96,0,1,0,128,32Z'],
+  'copy': ['~M216,40V168H168V88H88V40Z', 'M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z'],
+  'question': ['~M224,128a96,96,0,1,1-96-96A96,96,0,0,1,224,128Z', 'M140,180a12,12,0,1,1-12-12A12,12,0,0,1,140,180ZM128,72c-22.06,0-40,16.15-40,36v4a8,8,0,0,0,16,0v-4c0-11,10.77-20,24-20s24,9,24,20-10.77,20-24,20a8,8,0,0,0-8,8v8a8,8,0,0,0,16,0v-.72c18.24-3.35,32-17.9,32-35.28C168,88.15,150.06,72,128,72Zm104,56A104,104,0,1,1,128,24,104.11,104.11,0,0,1,232,128Zm-16,0a88,88,0,1,0-88,88A88.1,88.1,0,0,0,216,128Z'],
+  'magnifying-glass': ['~M192,112a80,80,0,1,1-80-80A80,80,0,0,1,192,112Z', 'M229.66,218.34,179.6,168.28a88.21,88.21,0,1,0-11.32,11.31l50.06,50.07a8,8,0,0,0,11.32-11.32ZM40,112a72,72,0,1,1,72,72A72.08,72.08,0,0,1,40,112Z'],
+  'git-diff': ['~M80,64A24,24,0,1,1,56,40,24,24,0,0,1,80,64ZM200,168a24,24,0,1,0,24,24A24,24,0,0,0,200,168Z', 'M112,152a8,8,0,0,0-8,8v28.69L66.34,151A8,8,0,0,1,64,145.37V95a32,32,0,1,0-16,0v50.38a23.85,23.85,0,0,0,7,17L92.69,200H64a8,8,0,0,0,0,16h48a8,8,0,0,0,8-8V160A8,8,0,0,0,112,152ZM40,64A16,16,0,1,1,56,80,16,16,0,0,1,40,64Zm168,97V110.63a23.85,23.85,0,0,0-7-17L163.31,56H192a8,8,0,0,0,0-16H144a8,8,0,0,0-8,8V96a8,8,0,0,0,16,0V67.31L189.66,105a8,8,0,0,1,2.34,5.66V161a32,32,0,1,0,16,0Zm-8,47a16,16,0,1,1,16-16A16,16,0,0,1,200,208Z'],
+  'bookmark-simple': ['~M192,48V224l-64-40L64,224V48a8,8,0,0,1,8-8H184A8,8,0,0,1,192,48Z', 'M184,32H72A16,16,0,0,0,56,48V224a8,8,0,0,0,12.24,6.78L128,193.43l59.77,37.35A8,8,0,0,0,200,224V48A16,16,0,0,0,184,32Zm0,177.57-51.77-32.35a8,8,0,0,0-8.48,0L72,209.57V48H184Z'],
+  'list-checks': ['~M216,64V192H128V64Z', 'M224,128a8,8,0,0,1-8,8H128a8,8,0,0,1,0-16h88A8,8,0,0,1,224,128ZM128,72h88a8,8,0,0,0,0-16H128a8,8,0,0,0,0,16Zm88,112H128a8,8,0,0,0,0,16h88a8,8,0,0,0,0-16ZM82.34,42.34,56,68.69,45.66,58.34A8,8,0,0,0,34.34,69.66l16,16a8,8,0,0,0,11.32,0l32-32A8,8,0,0,0,82.34,42.34Zm0,64L56,132.69,45.66,122.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Zm0,64L56,196.69,45.66,186.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32,0l32-32a8,8,0,0,0-11.32-11.32Z'],
+  'clipboard-text': ['~M208,48V216a8,8,0,0,1-8,8H56a8,8,0,0,1-8-8V48a8,8,0,0,1,8-8H96a39.83,39.83,0,0,0-8,24v8h80V64a39.83,39.83,0,0,0-8-24h40A8,8,0,0,1,208,48Z', 'M168,152a8,8,0,0,1-8,8H96a8,8,0,0,1,0-16h64A8,8,0,0,1,168,152Zm-8-40H96a8,8,0,0,0,0,16h64a8,8,0,0,0,0-16Zm56-64V216a16,16,0,0,1-16,16H56a16,16,0,0,1-16-16V48A16,16,0,0,1,56,32H92.26a47.92,47.92,0,0,1,71.48,0H200A16,16,0,0,1,216,48ZM96,64h64a32,32,0,0,0-64,0ZM200,48H173.25A47.93,47.93,0,0,1,176,64v8a8,8,0,0,1-8,8H88a8,8,0,0,1-8-8V64a47.93,47.93,0,0,1,2.75-16H56V216H200Z'],
+  'export': ['~M208,104V216H48V104Z', 'M216,112v96a16,16,0,0,1-16,16H56a16,16,0,0,1-16-16V112A16,16,0,0,1,56,96H80a8,8,0,0,1,0,16H56v96H200V112H176a8,8,0,0,1,0-16h24A16,16,0,0,1,216,112ZM93.66,69.66,120,43.31V136a8,8,0,0,0,16,0V43.31l26.34,26.35a8,8,0,0,0,11.32-11.32l-40-40a8,8,0,0,0-11.32,0l-40,40A8,8,0,0,0,93.66,69.66Z'],
+  'cpu': ['~M200,48H56a8,8,0,0,0-8,8V200a8,8,0,0,0,8,8H200a8,8,0,0,0,8-8V56A8,8,0,0,0,200,48ZM152,152H104V104h48Z', 'M152,96H104a8,8,0,0,0-8,8v48a8,8,0,0,0,8,8h48a8,8,0,0,0,8-8V104A8,8,0,0,0,152,96Zm-8,48H112V112h32Zm88,0H216V112h16a8,8,0,0,0,0-16H216V56a16,16,0,0,0-16-16H160V24a8,8,0,0,0-16,0V40H112V24a8,8,0,0,0-16,0V40H56A16,16,0,0,0,40,56V96H24a8,8,0,0,0,0,16H40v32H24a8,8,0,0,0,0,16H40v40a16,16,0,0,0,16,16H96v16a8,8,0,0,0,16,0V216h32v16a8,8,0,0,0,16,0V216h40a16,16,0,0,0,16-16V160h16a8,8,0,0,0,0-16Zm-32,56H56V56H200v95.87s0,.09,0,.13,0,.09,0,.13V200Z'],
+  'shield-check': ['~M216,56v56c0,96-88,120-88,120S40,208,40,112V56a8,8,0,0,1,8-8H208A8,8,0,0,1,216,56Z', 'M208,40H48A16,16,0,0,0,32,56v56c0,52.72,25.52,84.67,46.93,102.19,23.06,18.86,46,25.26,47,25.53a8,8,0,0,0,4.2,0c1-.27,23.91-6.67,47-25.53C198.48,196.67,224,164.72,224,112V56A16,16,0,0,0,208,40Zm0,72c0,37.07-13.66,67.16-40.6,89.42A129.3,129.3,0,0,1,128,223.62a128.25,128.25,0,0,1-38.92-21.81C61.82,179.51,48,149.3,48,112l0-56,160,0ZM82.34,141.66a8,8,0,0,1,11.32-11.32L112,148.69l50.34-50.35a8,8,0,0,1,11.32,11.32l-56,56a8,8,0,0,1-11.32,0Z'],
+  'pen-nib': ['~M128,48,68.32,70.38a8,8,0,0,0-5.08,6.17L40,216l139.45-23.24a8,8,0,0,0,6.17-5.08L208,128Zm-4,104a20,20,0,1,1,20-20A20,20,0,0,1,124,152Z', 'M248,92.68a15.86,15.86,0,0,0-4.69-11.31L174.63,12.68a16,16,0,0,0-22.63,0L123.57,41.11l-58,21.77A16.06,16.06,0,0,0,55.35,75.23L32.11,214.68A8,8,0,0,0,40,224a8.4,8.4,0,0,0,1.32-.11l139.44-23.24a16,16,0,0,0,12.35-10.17l21.77-58L243.31,104A15.87,15.87,0,0,0,248,92.68Zm-69.87,92.19L63.32,204l47.37-47.37a28,28,0,1,0-11.32-11.32L52,192.7,71.13,77.86,126,57.29,198.7,130ZM112,132a12,12,0,1,1,12,12A12,12,0,0,1,112,132Zm96-15.32L139.31,48l24-24L232,92.68Z'],
+  'gauge': ['~M232,152v24a8,8,0,0,1-8,8H32a8,8,0,0,1-8-8V153.13C24,95.65,70.15,48.2,127.63,48A104,104,0,0,1,232,152Z', 'M207.06,72.67A111.24,111.24,0,0,0,128,40h-.4C66.07,40.21,16,91,16,153.13V176a16,16,0,0,0,16,16H224a16,16,0,0,0,16-16V152A111.25,111.25,0,0,0,207.06,72.67ZM224,176H119.71l54.76-75.3a8,8,0,0,0-12.94-9.42L99.92,176H32V153.13c0-3.08.15-6.12.43-9.13H56a8,8,0,0,0,0-16H35.27c10.32-38.86,44-68.24,84.73-71.66V80a8,8,0,0,0,16,0V56.33A96.14,96.14,0,0,1,221,128H200a8,8,0,0,0,0,16h23.67c.21,2.65.33,5.31.33,8Z'],
+  'arrows-in': ['~M224,48V208a16,16,0,0,1-16,16H48a16,16,0,0,1-16-16V48A16,16,0,0,1,48,32H208A16,16,0,0,1,224,48Z', 'M144,104V64a8,8,0,0,1,16,0V84.69l42.34-42.35a8,8,0,0,1,11.32,11.32L171.31,96H192a8,8,0,0,1,0,16H152A8,8,0,0,1,144,104Zm-40,40H64a8,8,0,0,0,0,16H84.69L42.34,202.34a8,8,0,0,0,11.32,11.32L96,171.31V192a8,8,0,0,0,16,0V152A8,8,0,0,0,104,144Zm67.31,16H192a8,8,0,0,0,0-16H152a8,8,0,0,0-8,8v40a8,8,0,0,0,16,0V171.31l42.34,42.35a8,8,0,0,0,11.32-11.32ZM104,56a8,8,0,0,0-8,8V84.69L53.66,42.34A8,8,0,0,0,42.34,53.66L84.69,96H64a8,8,0,0,0,0,16h40a8,8,0,0,0,8-8V64A8,8,0,0,0,104,56Z'],
+  'chart-bar': ['~M208,40V208H152V40Z', 'M224,200h-8V40a8,8,0,0,0-8-8H152a8,8,0,0,0-8,8V80H96a8,8,0,0,0-8,8v40H48a8,8,0,0,0-8,8v64H32a8,8,0,0,0,0,16H224a8,8,0,0,0,0-16ZM160,48h40V200H160ZM104,96h40V200H104ZM56,144H88v56H56Z'],
+  'user-circle': ['~M224,128a95.76,95.76,0,0,1-31.8,71.37A72,72,0,0,0,128,160a40,40,0,1,0-40-40,40,40,0,0,0,40,40,72,72,0,0,0-64.2,39.37h0A96,96,0,1,1,224,128Z', 'M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24ZM74.08,197.5a64,64,0,0,1,107.84,0,87.83,87.83,0,0,1-107.84,0ZM96,120a32,32,0,1,1,32,32A32,32,0,0,1,96,120Zm97.76,66.41a79.66,79.66,0,0,0-36.06-28.75,48,48,0,1,0-59.4,0,79.66,79.66,0,0,0-36.06,28.75,88,88,0,1,1,131.52,0Z'],
+  'notebook': ['~M80,40V216H48a8,8,0,0,1-8-8V48a8,8,0,0,1,8-8Z', 'M184,112a8,8,0,0,1-8,8H112a8,8,0,0,1,0-16h64A8,8,0,0,1,184,112Zm-8,24H112a8,8,0,0,0,0,16h64a8,8,0,0,0,0-16Zm48-88V208a16,16,0,0,1-16,16H48a16,16,0,0,1-16-16V48A16,16,0,0,1,48,32H208A16,16,0,0,1,224,48ZM48,208H72V48H48Zm160,0V48H88V208H208Z'],
+  'lock-key': ['~M208,88H48a8,8,0,0,0-8,8V208a8,8,0,0,0,8,8H208a8,8,0,0,0,8-8V96A8,8,0,0,0,208,88Zm-80,72a20,20,0,1,1,20-20A20,20,0,0,1,128,160Z', 'M208,80H176V56a48,48,0,0,0-96,0V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V96A16,16,0,0,0,208,80ZM96,56a32,32,0,0,1,64,0V80H96ZM208,208H48V96H208V208Zm-80-96a28,28,0,0,0-8,54.83V184a8,8,0,0,0,16,0V166.83A28,28,0,0,0,128,112Zm0,40a12,12,0,1,1,12-12A12,12,0,0,1,128,152Z'],
+  'gear-six': ['~M230.1,108.76,198.25,90.62c-.64-1.16-1.31-2.29-2-3.41l-.12-36A104.61,104.61,0,0,0,162,32L130,49.89c-1.34,0-2.69,0-4,0L94,32A104.58,104.58,0,0,0,59.89,51.25l-.16,36c-.7,1.12-1.37,2.26-2,3.41l-31.84,18.1a99.15,99.15,0,0,0,0,38.46l31.85,18.14c.64,1.16,1.31,2.29,2,3.41l.12,36A104.61,104.61,0,0,0,94,224l32-17.87c1.34,0,2.69,0,4,0L162,224a104.58,104.58,0,0,0,34.08-19.25l.16-36c.7-1.12,1.37-2.26,2-3.41l31.84-18.1A99.15,99.15,0,0,0,230.1,108.76ZM128,168a40,40,0,1,1,40-40A40,40,0,0,1,128,168Z', 'M128,80a48,48,0,1,0,48,48A48.05,48.05,0,0,0,128,80Zm0,80a32,32,0,1,1,32-32A32,32,0,0,1,128,160Zm109.94-52.79a8,8,0,0,0-3.89-5.4l-29.83-17-.12-33.62a8,8,0,0,0-2.83-6.08,111.91,111.91,0,0,0-36.72-20.67,8,8,0,0,0-6.46.59L128,41.85,97.88,25a8,8,0,0,0-6.47-.6A111.92,111.92,0,0,0,54.73,45.15a8,8,0,0,0-2.83,6.07l-.15,33.65-29.83,17a8,8,0,0,0-3.89,5.4,106.47,106.47,0,0,0,0,41.56,8,8,0,0,0,3.89,5.4l29.83,17,.12,33.63a8,8,0,0,0,2.83,6.08,111.91,111.91,0,0,0,36.72,20.67,8,8,0,0,0,6.46-.59L128,214.15,158.12,231a7.91,7.91,0,0,0,3.9,1,8.09,8.09,0,0,0,2.57-.42,112.1,112.1,0,0,0,36.68-20.73,8,8,0,0,0,2.83-6.07l.15-33.65,29.83-17a8,8,0,0,0,3.89-5.4A106.47,106.47,0,0,0,237.94,107.21Zm-15,34.91-28.57,16.25a8,8,0,0,0-3,3c-.58,1-1.19,2.06-1.81,3.06a7.94,7.94,0,0,0-1.22,4.21l-.15,32.25a95.89,95.89,0,0,1-25.37,14.3L134,199.13a8,8,0,0,0-3.91-1h-.19c-1.21,0-2.43,0-3.64,0a8.1,8.1,0,0,0-4.1,1l-28.84,16.1A96,96,0,0,1,67.88,201l-.11-32.2a8,8,0,0,0-1.22-4.22c-.62-1-1.23-2-1.8-3.06a8.09,8.09,0,0,0-3-3.06l-28.6-16.29a90.49,90.49,0,0,1,0-28.26L61.67,97.63a8,8,0,0,0,3-3c.58-1,1.19-2.06,1.81-3.06a7.94,7.94,0,0,0,1.22-4.21l.15-32.25a95.89,95.89,0,0,1,25.37-14.3L122,56.87a8,8,0,0,0,4.1,1c1.21,0,2.43,0,3.64,0a8,8,0,0,0,4.1-1l28.84-16.1A96,96,0,0,1,188.12,55l.11,32.2a8,8,0,0,0,1.22,4.22c.62,1,1.23,2,1.8,3.06a8.09,8.09,0,0,0,3,3.06l28.6,16.29A90.49,90.49,0,0,1,222.9,142.12Z'],
+  'plus': ['~M216,56V200a16,16,0,0,1-16,16H56a16,16,0,0,1-16-16V56A16,16,0,0,1,56,40H200A16,16,0,0,1,216,56Z', 'M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z'],
+  'vibrate': ['~M176,56V200a16,16,0,0,1-16,16H96a16,16,0,0,1-16-16V56A16,16,0,0,1,96,40h64A16,16,0,0,1,176,56Z', 'M160,32H96A24,24,0,0,0,72,56V200a24,24,0,0,0,24,24h64a24,24,0,0,0,24-24V56A24,24,0,0,0,160,32Zm8,168a8,8,0,0,1-8,8H96a8,8,0,0,1-8-8V56a8,8,0,0,1,8-8h64a8,8,0,0,1,8,8ZM216,88v80a8,8,0,0,1-16,0V88a8,8,0,0,1,16,0Zm32,16v48a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0ZM56,88v80a8,8,0,0,1-16,0V88a8,8,0,0,1,16,0ZM24,104v48a8,8,0,0,1-16,0V104a8,8,0,0,1,16,0Z'],
+  'code': ['~M240,128l-48,40H64L16,128,64,88H192Z', 'M69.12,94.15,28.5,128l40.62,33.85a8,8,0,1,1-10.24,12.29l-48-40a8,8,0,0,1,0-12.29l48-40a8,8,0,0,1,10.24,12.3Zm176,27.7-48-40a8,8,0,1,0-10.24,12.3L227.5,128l-40.62,33.85a8,8,0,1,0,10.24,12.29l48-40a8,8,0,0,0,0-12.29ZM162.73,32.48a8,8,0,0,0-10.25,4.79l-64,176a8,8,0,0,0,4.79,10.26A8.14,8.14,0,0,0,96,224a8,8,0,0,0,7.52-5.27l64-176A8,8,0,0,0,162.73,32.48Z'],
+  'moon-stars': ['~M210.69,158.18A88,88,0,1,1,97.82,45.31,96.08,96.08,0,0,0,192,160,96.78,96.78,0,0,0,210.69,158.18Z', 'M240,96a8,8,0,0,1-8,8H216v16a8,8,0,0,1-16,0V104H184a8,8,0,0,1,0-16h16V72a8,8,0,0,1,16,0V88h16A8,8,0,0,1,240,96ZM144,56h8v8a8,8,0,0,0,16,0V56h8a8,8,0,0,0,0-16h-8V32a8,8,0,0,0-16,0v8h-8a8,8,0,0,0,0,16Zm72.77,97a8,8,0,0,1,1.43,8A96,96,0,1,1,95.07,37.8a8,8,0,0,1,10.6,9.06A88.07,88.07,0,0,0,209.14,150.33,8,8,0,0,1,216.77,153Zm-19.39,14.88c-1.79.09-3.59.14-5.38.14A104.11,104.11,0,0,1,88,64c0-1.79,0-3.59.14-5.38A80,80,0,1,0,197.38,167.86Z'],
+ 'battery-charging': ['~M216,80v96a16,16,0,0,1-16,16H32a16,16,0,0,1-16-16V80A16,16,0,0,1,32,64H200A16,16,0,0,1,216,80Z', 'M200,56H32A24,24,0,0,0,8,80v96a24,24,0,0,0,24,24H200a24,24,0,0,0,24-24V80A24,24,0,0,0,200,56Zm8,120a8,8,0,0,1-8,8H32a8,8,0,0,1-8-8V80a8,8,0,0,1,8-8H200a8,8,0,0,1,8,8Zm48-80v64a8,8,0,0,1-16,0V96a8,8,0,0,1,16,0ZM138.81,123.79a8,8,0,0,1,.35,7.79l-16,32a8,8,0,0,1-14.32-7.16L119.06,136H100a8,8,0,0,1-7.16-11.58l16-32a8,8,0,1,1,14.32,7.16L112.94,120H132A8,8,0,0,1,138.81,123.79Z'],
+  'coffee': ['~M208,88v48a88,88,0,0,1-51.3,80H83.3A88,88,0,0,1,32,136V88Z', 'M80,56V24a8,8,0,0,1,16,0V56a8,8,0,0,1-16,0Zm40,8a8,8,0,0,0,8-8V24a8,8,0,0,0-16,0V56A8,8,0,0,0,120,64Zm32,0a8,8,0,0,0,8-8V24a8,8,0,0,0-16,0V56A8,8,0,0,0,152,64Zm96,56v8a40,40,0,0,1-37.51,39.91,96.59,96.59,0,0,1-27,40.09H208a8,8,0,0,1,0,16H32a8,8,0,0,1,0-16H56.54A96.3,96.3,0,0,1,24,136V88a8,8,0,0,1,8-8H208A40,40,0,0,1,248,120ZM200,96H40v40a80.27,80.27,0,0,0,45.12,72h69.76A80.27,80.27,0,0,0,200,136Zm32,24a24,24,0,0,0-16-22.62V136a95.78,95.78,0,0,1-1.2,15A24,24,0,0,0,232,128Z'],
+  'text-aa': ['~M232,164c0,15.46-14.33,28-32,28s-32-12.54-32-28,14.33-28,32-28S232,148.54,232,164ZM34.82,152h90.36L80,56Z', 'M87.24,52.59a8,8,0,0,0-14.48,0l-64,136a8,8,0,1,0,14.48,6.81L39.9,160h80.2l16.66,35.4a8,8,0,1,0,14.48-6.81ZM47.43,144,80,74.79,112.57,144ZM200,96c-12.76,0-22.73,3.47-29.63,10.32a8,8,0,0,0,11.26,11.36c3.8-3.77,10-5.68,18.37-5.68,13.23,0,24,9,24,20v3.22A42.76,42.76,0,0,0,200,128c-22.06,0-40,16.15-40,36s17.94,36,40,36a42.73,42.73,0,0,0,24-7.25,8,8,0,0,0,16-.75V132C240,112.15,222.06,96,200,96Zm0,88c-13.23,0-24-9-24-20s10.77-20,24-20,24,9,24,20S213.23,184,200,184Z'],
+ 'moon': ['~M227.89,147.89A96,96,0,1,1,108.11,28.11,96.09,96.09,0,0,0,227.89,147.89Z', 'M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z'],
+  'drop': ['~M208,144a80,80,0,0,1-160,0c0-72,80-128,80-128S208,72,208,144Z', 'M174,47.75a254.19,254.19,0,0,0-41.45-38.3,8,8,0,0,0-9.18,0A254.19,254.19,0,0,0,82,47.75C54.51,79.32,40,112.6,40,144a88,88,0,0,0,176,0C216,112.6,201.49,79.32,174,47.75ZM128,216a72.08,72.08,0,0,1-72-72c0-57.23,55.47-105,72-118,16.53,13,72,60.75,72,118A72.08,72.08,0,0,1,128,216Zm55.89-62.66a57.6,57.6,0,0,1-46.56,46.55A8.75,8.75,0,0,1,136,200a8,8,0,0,1-1.32-15.89c16.57-2.79,30.63-16.85,33.44-33.45a8,8,0,0,1,15.78,2.68Z'],
+  'palette': ['~M224,127.17a96.48,96.48,0,0,1-2.39,22.18A24,24,0,0,1,198.21,168H152a24,24,0,0,0-24,24,24,24,0,0,1-32,22.61C58.73,201.44,32,169.81,32,128a96,96,0,0,1,95-96C179.84,31.47,223.55,74.35,224,127.17Z', 'M200.77,53.89A103.27,103.27,0,0,0,128,24h-1.07A104,104,0,0,0,24,128c0,43,26.58,79.06,69.36,94.17A32,32,0,0,0,136,192a16,16,0,0,1,16-16h46.21a31.81,31.81,0,0,0,31.2-24.88,104.43,104.43,0,0,0,2.59-24A103.28,103.28,0,0,0,200.77,53.89Zm13,93.71A15.89,15.89,0,0,1,198.21,160H152a32,32,0,0,0-32,32,16,16,0,0,1-21.31,15.07C62.49,194.3,40,164,40,128a88,88,0,0,1,87.09-88h.9a88.35,88.35,0,0,1,88,87.25A88.86,88.86,0,0,1,213.81,147.6ZM140,76a12,12,0,1,1-12-12A12,12,0,0,1,140,76ZM96,100A12,12,0,1,1,84,88,12,12,0,0,1,96,100Zm0,56a12,12,0,1,1-12-12A12,12,0,0,1,96,156Zm88-56a12,12,0,1,1-12-12A12,12,0,0,1,184,100Z'],
+  'image': ['~M224,56V178.06l-39.72-39.72a8,8,0,0,0-11.31,0L147.31,164,97.66,114.34a8,8,0,0,0-11.32,0L32,168.69V56a8,8,0,0,1,8-8H216A8,8,0,0,1,224,56Z', 'M216,40H40A16,16,0,0,0,24,56V200a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V56A16,16,0,0,0,216,40Zm0,16V158.75l-26.07-26.06a16,16,0,0,0-22.63,0l-20,20-44-44a16,16,0,0,0-22.62,0L40,149.37V56ZM40,172l52-52,80,80H40Zm176,28H194.63l-36-36,20-20L216,181.38V200ZM144,100a12,12,0,1,1,12,12A12,12,0,0,1,144,100Z'],
+  'bell': ['~M208,192H48a8,8,0,0,1-6.88-12C47.71,168.6,56,139.81,56,104a72,72,0,0,1,144,0c0,35.82,8.3,64.6,14.9,76A8,8,0,0,1,208,192Z', 'M221.8,175.94C216.25,166.38,208,139.33,208,104a80,80,0,1,0-160,0c0,35.34-8.26,62.38-13.81,71.94A16,16,0,0,0,48,200H88.81a40,40,0,0,0,78.38,0H208a16,16,0,0,0,13.8-24.06ZM128,216a24,24,0,0,1-22.62-16h45.24A24,24,0,0,1,128,216ZM48,184c7.7-13.24,16-43.92,16-80a64,64,0,1,1,128,0c0,36.05,8.28,66.73,16,80Z'],
+  'lightning': ['~M96,240l16-80L48,136,160,16,144,96l64,24Z', 'M215.79,118.17a8,8,0,0,0-5-5.66L153.18,90.9l14.66-73.33a8,8,0,0,0-13.69-7l-112,120a8,8,0,0,0,3,13l57.63,21.61L88.16,238.43a8,8,0,0,0,13.69,7l112-120A8,8,0,0,0,215.79,118.17ZM109.37,214l10.47-52.38a8,8,0,0,0-5-9.06L62,132.71l84.62-90.66L136.16,94.43a8,8,0,0,0,5,9.06l52.8,19.8Z'],
+  'stack': ['~M224,80l-96,56L32,80l96-56Z', 'M230.91,172A8,8,0,0,1,228,182.91l-96,56a8,8,0,0,1-8.06,0l-96-56A8,8,0,0,1,36,169.09l92,53.65,92-53.65A8,8,0,0,1,230.91,172ZM220,121.09l-92,53.65L36,121.09A8,8,0,0,0,28,134.91l96,56a8,8,0,0,0,8.06,0l96-56A8,8,0,1,0,220,121.09ZM24,80a8,8,0,0,1,4-6.91l96-56a8,8,0,0,1,8.06,0l96,56a8,8,0,0,1,0,13.82l-96,56a8,8,0,0,1-8.06,0l-96-56A8,8,0,0,1,24,80Zm23.88,0L128,126.74,208.12,80,128,33.26Z'],
+  'chat-circle-dots': ['~M224,128A96,96,0,0,1,79.93,211.11h0L42.54,223.58a8,8,0,0,1-10.12-10.12l12.47-37.39h0A96,96,0,1,1,224,128Z', 'M128,24A104,104,0,0,0,36.18,176.88L24.83,210.93a16,16,0,0,0,20.24,20.24l34.05-11.35A104,104,0,1,0,128,24Zm0,192a87.87,87.87,0,0,1-44.06-11.81,8,8,0,0,0-4-1.08,7.85,7.85,0,0,0-2.53.42L40,216,52.47,178.6a8,8,0,0,0-.66-6.54A88,88,0,1,1,128,216Zm12-88a12,12,0,1,1-12-12A12,12,0,0,1,140,128Zm-44,0a12,12,0,1,1-12-12A12,12,0,0,1,96,128Zm88,0a12,12,0,1,1-12-12A12,12,0,0,1,184,128Z'],
+  'plugs-connected': ['~M185,127,127,185a24,24,0,0,1-33.94,0L71,162.91A24,24,0,0,1,71,129L129,71a24,24,0,0,1,33.94,0L185,93.09A24,24,0,0,1,185,127Z', 'M237.66,18.34a8,8,0,0,0-11.32,0l-52.4,52.41-5.37-5.38a32.05,32.05,0,0,0-45.26,0L100,88.69l-6.34-6.35A8,8,0,0,0,82.34,93.66L88.69,100,65.37,123.31a32,32,0,0,0,0,45.26l5.38,5.37-52.41,52.4a8,8,0,0,0,11.32,11.32l52.4-52.41,5.37,5.38a32.06,32.06,0,0,0,45.26,0L156,167.31l6.34,6.35a8,8,0,0,0,11.32-11.32L167.31,156l23.32-23.31a32,32,0,0,0,0-45.26l-5.38-5.37,52.41-52.4A8,8,0,0,0,237.66,18.34Zm-116.29,161a16,16,0,0,1-22.62,0L76.69,157.25a16,16,0,0,1,0-22.62L100,111.31,144.69,156Zm57.94-57.94h0L156,144.69,111.31,100l23.32-23.31a16,16,0,0,1,22.62,0l22.06,22a16,16,0,0,1,0,22.63ZM88.57,35A8,8,0,0,1,103.43,29l8,20A8,8,0,0,1,96.57,55ZM24.57,93A8,8,0,0,1,35,88.57l20,8A8,8,0,0,1,49,111.43l-20-8A8,8,0,0,1,24.57,93ZM231.43,163a8,8,0,0,1-10.4,4.46l-20-8A8,8,0,1,1,207,144.57l20,8A8,8,0,0,1,231.43,163Zm-64,58.06A8,8,0,0,1,152.57,227l-8-20A8,8,0,0,1,159.43,201Z'],
+  'arrow-clockwise': ['M244,56v48a12,12,0,0,1-12,12H184a12,12,0,1,1,0-24H201.1l-19-17.38c-.13-.12-.26-.24-.38-.37A76,76,0,1,0,127,204h1a75.53,75.53,0,0,0,52.15-20.72,12,12,0,0,1,16.49,17.45A99.45,99.45,0,0,1,128,228h-1.37A100,100,0,1,1,198.51,57.06L220,76.72V56a12,12,0,0,1,24,0Z'],
+  'caret-left': ['M168.49,199.51a12,12,0,0,1-17,17l-80-80a12,12,0,0,1,0-17l80-80a12,12,0,0,1,17,17L97,128Z'],
+  'caret-right': ['M184.49,136.49l-80,80a12,12,0,0,1-17-17L159,128,87.51,56.49a12,12,0,1,1,17-17l80,80A12,12,0,0,1,184.49,136.49Z'],
+  'x': ['M208.49,191.51a12,12,0,0,1-17,17L128,145,64.49,208.49a12,12,0,0,1-17-17L111,128,47.51,64.49a12,12,0,0,1,17-17L128,111l63.51-63.52a12,12,0,0,1,17,17L145,128Z'] }
+function ph(name) {
+  const ns = 'http://www.w3.org/2000/svg', s = document.createElementNS(ns, 'svg'); s.setAttribute('viewBox', '0 0 256 256'); s.setAttribute('class', 'ph'); s.setAttribute('aria-hidden', 'true')
+  for (const d of PH[name]) { const p = document.createElementNS(ns, 'path'); p.setAttribute('d', d.replace('~', '')); if (d[0] === '~') p.setAttribute('class', 'soft'); s.append(p) }
+  return s
+}
+// A thick slider with a few steps: it follows the finger and settles on the nearest step.
+function thick(t, steps, get, set, cls = '', pic) {
+  const n = steps.length, fill = el('i'), word = el('b'), b = el('div', { className: 'hs ' + cls, tabIndex: 0 }, fill, pic ? ph(pic) : null, el('span', { textContent: t }), word); let i = steps.findIndex(s => s[0] === get()), from = null
+  const say = k => { const w = steps[k]?.[1] || 'Default'; word.textContent = w; b.setAttribute('aria-valuenow', k + 1); b.setAttribute('aria-valuetext', w) }, at = p => { fill.style.setProperty('--p', p); b.classList.toggle('end', p > .995) }, draw = () => { at(i / (n - 1)); say(i) }
+  for (const [k, v] of [['role', 'slider'], ['aria-label', t], ['aria-valuemin', 0], ['aria-valuemax', n]]) b.setAttribute(k, v)
+  const notch = ratchet(), near = p => Math.max(0, Math.min(n - 1, Math.round(p * (n - 1)))), pos = e => { const q = b.getBoundingClientRect(); return (e.clientX - q.left) / q.width }
+  b.onpointerdown = e => { b.setPointerCapture(e.pointerId); from = { x: e.clientX, p: i / (n - 1), k: i }; notch(null); b.classList.add('drag') }
+  b.onpointermove = e => { if (!from) return; if (Math.abs(e.clientX - from.x) > 6) from.moved = true; if (!from.moved) return; const p = Math.max(0, Math.min(1, from.p + (e.clientX - from.x) / b.getBoundingClientRect().width)), k = near(p); at(p); if (k !== from.k) { from.k = k; buzz(SNAP); say(k) } notch(p) }
+  b.onpointerup = e => { if (!from) return; const moved = from.moved, k = from.moved ? from.k : near(pos(e)), was = i; from = null; b.classList.remove('drag'); i = k; draw(); if (i !== was) { if (!moved) buzz(SNAP); set(steps[i][0]) } }
+  b.onpointercancel = () => { from = null; b.classList.remove('drag'); draw() }
+  b.onkeydown = e => { const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (!d) return; e.preventDefault(); const k = Math.max(0, Math.min(n - 1, i + d)); if (k !== i) { i = k; draw(); set(steps[i][0]) } }
+  draw(); return b
+}
+const nameOf = (table, k) => table.find(x => x[0] === k)?.[1] || ''
+// What a tile says about its page: name and what is set there now.
+const NOW = {
+  look: ['Look', () => LOOK.palette().name],
+  background: ['Background', () => [{ color: 'Colour', glows: 'Glows', image: 'Picture' }[part('bg', LOOK.BG).kind] || 'Plain', frosted() ? 'glass' : ''].filter(Boolean).join(', ')],
+  text: ['Text and fonts', () => [store.get('fonts', {}).read?.name, nameOf(SZ, store.get('textSize', 'm'))].filter(Boolean).join(', ')],
+  chat: ['Chat and layout', () => ''], alerts: ['Notifications', () => nameOf(LEVELS, level())], motion: ['Motion and battery', () => ''], connectors: ['Connectors', () => ''],
+}
+// A tile that opens a page. mark: what stands for it, an icon or something of its own.
+function tile(k, cls, mark, name = NOW[k][0]) {
+  const now = NOW[k][1]()
+  return el('button', { className: 'bt go1 ' + cls, onclick: () => goPage(k, 1) }, mark, el('span', { className: 'bw' }, el('b', { textContent: name }), now ? el('small', { textContent: now }) : null))
+}
+function flipTile(t, pic, cls, on, f) { const b = el('button', { className: 'bt sw1 ' + cls, onclick: () => { f(b.getAttribute('aria-checked') !== 'true') } }, ph(pic), el('b', { textContent: t })); b.title = { Saver: 'Battery saver', Awake: 'Stay awake', Black: 'Pure black' }[t] || t; b.setAttribute('aria-label', b.title); b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', on); return b }
+// The corner tile: it shows your background, bends around the round Dark button, and the colours lie in two arcs around that. Worked out from its size.
+function cornerTile(dark) {
+  const cur = LOOK.palette().key, light = !dark, shape = el('i', { className: 'shape' }), bg = part('bg', LOOK.BG), shot = ['image', 'color', 'glows'].includes(bg.kind)
+  if (bg.kind === 'image') shape.style.backgroundImage = document.querySelector('#bg .img')?.style.backgroundImage || ''
+  else if (bg.kind === 'color') shape.style.background = bg.color
+  else if (bg.kind === 'glows') shape.style.background = bg.glows.map((g, i) => `radial-gradient(circle at ${[10, 95, 55][i % 3]}% ${[5, 35, 105][i % 3]}%,${g},transparent 65%)`).join(',') + ',#101014'
+  const cols = Object.entries(LOOK.COLOURS).map(([k, [n, l, d]]) => { const b = el('button', { className: 'orb', title: n, onclick: () => colourIn(k) }), i = el('i'); i.style.background = k === 'graphite' && light ? l : d; b.hex = { clay: '#ff9db0', graphite: '#ffa6bf' }[k] || d; if (k === 'clay' || k === 'graphite') b.classList.add('plain'); b.append(i); b.setAttribute('aria-label', n); b.setAttribute('aria-pressed', k === cur); return b })
+  const styles = el('div', { className: 'styles' }, ...[['app', 'Modern'], ['claude', 'Classic'], ['r1ytm', 'r1ytm']].map(([v, n]) => { const on = store.get('style', 'app') === v, b = el('button', { textContent: n, onclick: () => { if (!on) { look('style', v, true) } } }); b.setAttribute('aria-pressed', on); return b })); styles.setAttribute('role', 'group'); styles.setAttribute('aria-label', 'Design')
+  const moon = el('button', { className: 'moon', onclick: () => { look('theme', dark ? 'light' : 'dark', true) } }, ph('moon'), el('b', { textContent: 'Dark' })); moon.setAttribute('role', 'switch'); moon.setAttribute('aria-checked', dark); holds(moon, 'look')
+  const box = el('div', { className: 'corner' + (shot ? ' shot' : '') }, shape, el('button', { className: 'bgb', title: 'Background', ariaLabel: 'Background', onclick: () => goPage('background', 1) }, ph('image'), el('span', { textContent: 'Background' })), el('button', { className: 'ch', onclick: () => goPage('look', 1) }, el('b', { textContent: 'Look' }), el('small', { className: LOOK.palette().shade ? 'mine' : '', textContent: LOOK.palette().name })), styles, ...cols, moon)
+  let geo; const lay = () => {
+    const W = box.offsetWidth, H = box.offsetHeight; if (!W || !H) return
+    const k = Math.min(H / 296, W / 350), rad = 72 * k, x = W - rad, y = H - rad, R = rad + 10, c = 28, e = 20 * k
+    shape.style.clipPath = `path("M${c} 0H${W - c}A${c} ${c} 0 0 1 ${W} ${c}V${y - R - e}A${e} ${e} 0 0 1 ${W - e} ${y - R}H${x}A${R} ${R} 0 0 0 ${x - R} ${y}V${H - e}A${e} ${e} 0 0 1 ${x - R - e} ${H}H${c}A${c} ${c} 0 0 1 0 ${H - c}V${c}A${c} ${c} 0 0 1 ${c} 0Z")`
+    geo = { x, y, k, r0: R + 2 * k, r1: R + 94 * k, z: () => box.getBoundingClientRect().width / W }
+    moon.style.width = moon.style.height = rad * 2 + 'px'; box.style.setProperty('--k', k)
+    // Two arcs around the round button. The outer dots stand between the inner ones, all the same step apart.
+    const step = 128 / 5; cols.forEach((b, i) => { const inner = i % 2, t = (161 + step * i / 2) * Math.PI / 180, d = R + (inner ? 27 : 67) * k; b.style.left = x + d * Math.cos(t) + 'px'; b.style.top = y + d * Math.sin(t) + 'px' })
+  }
+  new ResizeObserver(lay).observe(box); shadeBand(box, cols, () => geo, lay); return box
+}
+// Mixing in OKLab, where halfway between two colours looks halfway. The mix keeps most of their strength, so it does not turn grey.
+const toLab = c => { const [r, g, b] = [1, 3, 5].map(i => { const v = parseInt(c.slice(i, i + 2), 16) / 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4 }), l = Math.cbrt(.4122 * r + .5363 * g + .0515 * b), m = Math.cbrt(.2119 * r + .6807 * g + .1074 * b), s = Math.cbrt(.0883 * r + .2817 * g + .6300 * b); return [.2105 * l + .7936 * m - .0041 * s, 1.9780 * l - 2.4286 * m + .4506 * s, .0259 * l + .7828 * m - .8087 * s] }
+const toRgb = ([L, a, b]) => { const l = (L + .3963 * a + .2158 * b) ** 3, m = (L - .1056 * a - .0639 * b) ** 3, s = (L - .0895 * a - 1.2915 * b) ** 3; return [4.0767 * l - 3.3077 * m + .2310 * s, -1.2684 * l + 2.6098 * m - .3413 * s, -.0042 * l - .7034 * m + 1.7076 * s].map(v => { v = Math.max(0, Math.min(1, v)); return Math.round(255 * (v <= .0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - .055)) }) }
+// The colours of the band. The dots lie along it at equal steps; lightness, strength and hue run through them as soft curves, so there is no seam and never a grey.
+// The result gives the colour at u (0 to 1 along the band) and v (-1 at the button, 1 at the outer edge): deeper inwards, paler outwards.
+function bandTones(hexes) {
+  let h = 0; const P = hexes.map((x, i) => { const [L, p, q] = toLab(x), g = Math.atan2(q, p) * 180 / Math.PI; h = i ? h + ((g - h) % 360 + 540) % 360 - 180 : g; return [L, Math.hypot(p, q), h] }), N = P.length - 1
+  const line = Array.from({ length: 129 }, (_, k) => { const x = k / 128 * N, o = [0, 0, 0]; let W = 0
+    for (let j = -12; j <= 12; j++) { const y = Math.max(0, Math.min(N, x + j / 10)), i = Math.min(N - 1, Math.floor(y)), f = y - i, w = Math.exp(-((j / 10 / .5) ** 2) / 2); W += w; for (let c = 0; c < 3; c++) o[c] += w * (P[i][c] + (P[i + 1][c] - P[i][c]) * f) }
+    return o.map(n => n / W) })
+  return (u, v) => { const x = u * 128, i = Math.min(127, Math.floor(x)), f = x - i; let [L, C, H] = line[i].map((n, c) => n + (line[i + 1][c] - n) * f); const q = v * v
+    if (v < 0) { L -= .17 * q; C *= 1 + .15 * q } else { L += (.965 - L) * .6 * q; C *= 1 - .45 * q }
+    H *= Math.PI / 180; return toRgb([L, C * Math.cos(H), C * Math.sin(H)]) }
+}
+// The dots as drops of liquid. m = 0: the dots as they are. As m grows they swell, reach for each other and run together, until at 1 they fill the band.
+// What does not change from frame to frame is worked out once, before the first one.
+let poured = null       // the last one: the tile is made anew with every redraw, mostly at the same size and in the same colours
+function liquid(W, H, g, dots, own, tone, along) {
+  const S = 1.5, w = Math.ceil(W / S), h = Math.ceil(H / S), im = new ImageData(w, h), out = im.data, n = dots.length, K = 5, mid = (g.r0 + g.r1) / 2, half = (g.r1 - g.r0) / 2
+  const flat = new Float32Array(257 * 3); for (let i = 0; i < 257; i++) flat.set(tone(i / 256, 0), i * 3)
+  const U = 97, V = 17, grid = new Float32Array(U * V * 3); for (let v = 0; v < V; v++) for (let u = 0; u < U; u++) grid.set(tone(u / (U - 1), v / (V - 1) * 2 - 1), (v * U + u) * 3)
+  const at = dots.map(([x, y]) => along(x - g.x, y - g.y)), rest = own.map((c, i) => { const k = Math.round(at[i] * 256) * 3; return [c[0] - flat[k], c[1] - flat[k + 1], c[2] - flat[k + 2]] })
+  const px = [], ring = [], ang = [], full = [], near = [], dist = []; const bi = new Int32Array(K), bd = new Float64Array(K); let reach = 0; const kEnd = 20 * g.k
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const x = (i + .5) * S, y = (j + .5) * S, dx = x - g.x, dy = y - g.y, d = Math.hypot(dx, dy), e = Math.abs(d - mid) - half; if (e > S) continue
+    const a = along(dx, dy), v = Math.max(-1, Math.min(1, (d - mid) / half)), gx = a * (U - 1), gy = (v + 1) / 2 * (V - 1), ix = Math.min(U - 2, gx | 0), iy = Math.min(V - 2, gy | 0), fx = gx - ix, fy = gy - iy, o = (iy * U + ix) * 3
+    px.push((j * w + i) * 4); ring.push(e); ang.push(a); for (let c = 0; c < 3; c++) full.push((grid[o + c] * (1 - fx) + grid[o + 3 + c] * fx) * (1 - fy) + (grid[o + U * 3 + c] * (1 - fx) + grid[o + U * 3 + 3 + c] * fx) * fy)
+    bd.fill(1e9); for (let z = 0; z < n; z++) { const p = x - dots[z][0], q = y - dots[z][1], s = p * p + q * q; let c = K; while (c && bd[c - 1] > s) { c--; if (c < K - 1) { bd[c + 1] = bd[c]; bi[c + 1] = bi[c] } } if (c < K) { bd[c] = s; bi[c] = z } }
+    let sum = 0; for (let z = 0; z < K; z++) { const s = Math.sqrt(bd[z]); near.push(bi[z]); dist.push(s); sum += Math.exp(-s / kEnd) } reach = Math.max(reach, -kEnd * Math.log(sum))
+  }
+  const N = px.length, Px = Int32Array.from(px), Ring = Float32Array.from(ring), Ang = Float32Array.from(ang), Full = Float32Array.from(full), Near = Uint8Array.from(near), Dist = Float32Array.from(dist), r0 = 14 * g.k, big = new Float32Array(n)
+  return (band, m, held = -1) => {
+    if (band.width !== w || band.height !== h) { band.width = w; band.height = h }
+    const soft = (a, b) => { const x = Math.max(0, Math.min(1, (m - a) / (b - a))); return x * x * (3 - 2 * x) }
+    // k: how far the drops reach for each other. kc: how far their colours run into each other. grow: their size. t: from the colours of the drops to those of the band.
+    const k = .8 + (kEnd - .8) * soft(0, .5), kc = 1 / (1 + 22 * g.k * soft(.08, .6)), most = 16 * g.k, grow = r0 - k * .42 * (1 - soft(.45, 1)) + most * soft(0, .8) + (reach + S - r0 - most) * soft(.55, 1), t = soft(.2, .95), left = 1 - t; for (let i = 0; i < n; i++) big[i] = i === held ? grow - r0 * .15 * Math.max(0, 1 - m * 8) : grow
+    for (let p = 0, q = 0; p < N; p++, q += K) {
+      let sum = 0, W = 0, a = 0, x0 = 0, x1 = 0, x2 = 0; const first = Dist[q] - big[Near[q]], o = Px[p]
+      for (let z = 0; z < K; z++) { const i = Near[q + z], s = first - Dist[q + z] + big[i], e = Math.exp(s * kc), c = rest[i]; sum += Math.exp(s / k); W += e; a += e * at[i]; x0 += e * c[0]; x1 += e * c[1]; x2 += e * c[2] }
+      const edge = Math.max(first - k * Math.log(sum), Ring[p]) / S, al = edge < -.5 ? 1 : edge > .5 ? 0 : .5 - edge; if (!al) { out[o + 3] = 0; continue }
+      const u = a / W * left + Ang[p] * t, f = u * 256, i = Math.min(255, f | 0), y = f - i, b = i * 3, A = Ang[p] * 256, I = Math.min(255, A | 0), Y = A - I, B = I * 3, l = left / W
+      out[o] = flat[b] + (flat[b + 3] - flat[b]) * y + (Full[p * 3] - flat[B] - (flat[B + 3] - flat[B]) * Y) * t + x0 * l
+      out[o + 1] = flat[b + 1] + (flat[b + 4] - flat[b + 1]) * y + (Full[p * 3 + 1] - flat[B + 1] - (flat[B + 4] - flat[B + 1]) * Y) * t + x1 * l
+      out[o + 2] = flat[b + 2] + (flat[b + 5] - flat[b + 2]) * y + (Full[p * 3 + 2] - flat[B + 2] - (flat[B + 5] - flat[B + 2]) * Y) * t + x2 * l
+      out[o + 3] = al * 255
+    }
+    band.getContext('2d').putImageData(im, 0, 0)
+  }
+}
+// Hold a colour and the dots melt into each other: every dot keeps its place and its colour, and the space between them fills with their mix.
+// Clay and Graphite are not in a rainbow: the band ends in rose there, so red and pink meet as on a colour circle.
+function shadeBand(box, cols, geo, lay) {
+  const band = el('canvas', { className: 'band' }), knob = el('i', { className: 'knob' }), name = box.querySelector('.ch small'), moon = box.querySelector('.moon'); box.querySelector('.shape').after(band); box.append(knob)
+  let t = 0, held = false, drag = null, pick = '', raf = 0, at = [0, 0], was = '', tone = null, draw = null, m = 0, run = 0, first = -1
+  const along = (dx, dy) => { const g = (Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360; return Math.max(0, Math.min(1, ((g < 45 ? g + 360 : g) - 161) / 128)) }
+  const ready = () => {
+    if (draw) return; const g = geo(), W = box.offsetWidth, H = box.offsetHeight, own = cols.map(b => b.firstChild.style.backgroundColor), key = [W, H, ...own].join(); band.style.clipPath = box.querySelector('.shape').style.clipPath
+    if (poured?.key !== key) { const t = bandTones(cols.map(b => b.hex)); poured = { key, tone: t, draw: liquid(W, H, g, cols.map(b => [parseFloat(b.style.left), parseFloat(b.style.top)]), own.map(c => c.match(/[\d.]+/g).slice(0, 3).map(Number)), t, along) } }
+    const mine = poured; tone = mine.tone; draw = (m, held) => mine.draw(band, m, held)
+  }
+  const idle = window.requestIdleCallback || (f => setTimeout(f, 1))
+  setTimeout(() => idle(() => { if (box.isConnected && box.offsetWidth && geo()) ready() }), 450)
+  // Run the liquid to 1 (the band) or back to 0 (the dots), from wherever it is now.
+  const melt = to => {
+    cancelAnimationFrame(run); const from = m, long = still() ? 0 : (to ? 420 : 360) * Math.abs(to - from); let t0 = 0
+    const step = now => { t0 ||= now; const p = long ? Math.min(1, (now - t0) / long) : 1; m = from + (to - from) * (.5 - Math.cos(p * Math.PI) / 2); draw(m, to ? first : -1); if (p < 1) run = requestAnimationFrame(step); else if (!to) box.classList.remove('melt') }
+    if (long) run = requestAnimationFrame(step); else step(1)
+  }
+  const open = () => { ready(); draw(m, first); was = name.textContent; name.textContent = 'Slide to mix'; box.classList.add('melt', 'picking'); melt(1) }
+  const gather = () => { box.classList.remove('picking', 'live'); melt(0) }
+  // The tile that takes this one's place starts as the full band too, and its dots form out of it while the page takes the picked colour.
+  box.reform = old => { lay(); if (!geo()) return; ready(); m = 1; draw(1); knob.style.transform = old.knob[0]; knob.style.background = old.knob[1]; box.classList.add('now', 'melt', 'picking', 'live'); requestAnimationFrame(() => requestAnimationFrame(() => { box.classList.remove('now'); gather() })) }
+  const shut = () => { clearTimeout(t); drag = null; name.textContent = was; moon.style.background = moon.style.color = ''; gather() }
+  const move = e => {
+    const { x, y, r0, r1, z } = geo(), b = box.getBoundingClientRect(), k = z(), px = (e.clientX - b.left) / k, py = (e.clientY - b.top) / k
+    const a = along(px - x, py - y), far = Math.max(0, Math.min(1, (Math.hypot(px - x, py - y) - r0) / (r1 - r0)))
+    const A = (161 + a * 128) * Math.PI / 180, d = r0 + 8 + far * (r1 - r0 - 16), kx = x + d * Math.cos(A), ky = y + d * Math.sin(A)
+    pick = '#' + tone(a, (d - r0) / (r1 - r0) * 2 - 1).map(v => v.toString(16).padStart(2, '0')).join('')
+    // Only these two are painted anew while you slide. The rest of the page takes the colour when you let go.
+    at = [kx, ky]; raf ||= requestAnimationFrame(() => { raf = 0; if (!box.classList.contains('live')) return; knob.style.transform = `translate(${at[0]}px,${at[1]}px)`; knob.style.background = moon.style.background = pick; moon.style.color = LOOK.onIt(pick) })
+  }
+  const down = e => { drag = { x: e.clientX, y: e.clientY, on: false }; try { box.setPointerCapture(e.pointerId) } catch {} }
+  const start = e => { held = true; open(); down(e) }
+  for (const b of cols) {
+    b.addEventListener('pointerdown', e => { if (e.button || box.classList.contains('picking')) return; held = false; clearTimeout(t); first = cols.indexOf(b); setTimeout(() => { if (b.at) ready() }, 60); const at = { x: e.clientX, y: e.clientY }; b.at = at; t = setTimeout(() => start(e), 280) })
+    b.addEventListener('pointermove', e => { if (b.at && Math.hypot(e.clientX - b.at.x, e.clientY - b.at.y) > 12) clearTimeout(t) })
+    for (const n of ['pointerup', 'pointercancel']) b.addEventListener(n, () => { clearTimeout(t); b.at = null })
+  }
+  // Android calls for its long-press menu a moment after the dots melt, which would end the touch.
+  box.addEventListener('contextmenu', e => e.preventDefault()); box.addEventListener('pointerdown', () => { held = false }, true)
+  // The release after a hold is not a tap on whatever lies under the finger.
+  box.addEventListener('click', e => { if (held) { held = false; e.preventDefault(); e.stopPropagation() } }, true)
+  box.addEventListener('pointermove', e => { if (!drag) return; if (!drag.on) { if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 8) return; drag.on = true; box.classList.add('live') } move(e) })
+  box.addEventListener('pointerup', () => {
+    if (!drag) return; if (!drag.on) return shut()       // held without sliding: nothing changes
+    drag = null; const c = { ...store.get('colors', {}) }; delete c.accent; store.set('colors', c); knob.style.transform = `translate(${at[0]}px,${at[1]}px)`; box.knob = [knob.style.transform, pick]; box.classList.add('done'); look('shade', pick, true)
+  })
+  box.addEventListener('pointercancel', () => { if (drag) shut() })
+}
+// The plan limit that is closest to full.
+function usageTile() {
+  const l = [...(store.get('usage', null)?.limits || [])].sort((a, b) => b.percent - a.percent)[0], p = Math.round(l?.percent || 0), ring = el('span', { className: 'ring' }, el('b', { textContent: l ? p + '%' : '–' })); ring.style.setProperty('--u', p)
+  return el('button', { className: 'bt t-use' + (p >= 80 ? ' high' : ''), onclick: () => { close(); usageSheet() } }, ring, el('span', { className: 'bw' }, el('b', { textContent: 'Usage' }), el('small', { textContent: !l ? 'Not read yet' : l.resets ? 'Resets ' + clock(l.resets).split(',')[0] : l.name })))
+}
+// Two buttons of your own. A slot holds an action of the menu { a }, a command { c }, a switch { w } or a message { m, n, s }.
+const ICON = {'Add photos or files': 'paperclip', 'Mention a file': 'at', 'Browse files': 'folder', 'Terminal': 'terminal-window', 'Continue in the terminal': 'terminal', 'New chat': 'note-pencil', 'Rewind': 'clock-counter-clockwise', 'Copy this chat': 'copy', 'Side question': 'question', 'Find in this chat': 'magnifying-glass', 'Files changed': 'git-diff', 'Bookmarks': 'bookmark-simple', 'Tasks and agents': 'list-checks', 'Copy last reply': 'clipboard-text', 'Export': 'export', 'Model and effort': 'cpu', 'Permissions': 'shield-check', 'Output style': 'pen-nib', 'Context': 'gauge', 'Compact': 'arrows-in', 'Stats': 'chart-bar', 'Account and usage': 'user-circle', 'Connectors': 'plugs-connected', 'Instructions and memory': 'notebook', 'Permission rules and hooks': 'lock-key', 'Settings': 'gear-six', 'Notifications': 'bell'}
+const SWITCH = { 'Notifications': ['bell', pushOn, v => canPush ? setPush(v) : settings('alerts')], 'Pure black': ['moon-stars', () => store.get('oled', false), v => look('oled', v, true)] }
+const slots = () => { const l = store.get('slots', []); return [l[0] || null, l[1] || null] }
+const setSlot = (i, v) => { const l = slots(); l[i] = v; store.set('slots', l) }
+const slotName = s => s.a || s.w || (s.c ? '/' + s.c : s.m)
+let slot = 0
+// Close the settings and go on once the browser's history is back where it was.
+const leave = f => { close(); const t = performance.now(), w = () => skipPop && performance.now() - t < 800 ? setTimeout(w, 16) : f(); w() }
+function runSlot(s) {
+  if (s.w) return SWITCH[s.w]?.[2](!SWITCH[s.w][1]())
+  if (s.a) { const a = actions().find(x => x[1] === s.a); return !a ? toast('This action is not there any more') : a[4] ? leave(a[3]) : toast('Open a chat first') }
+  leave(() => {
+    if (M.view() !== 'chat') M.show('chat')
+    if (s.c) return put(`/${s.c} ` + T.value.replace(/^\/\S*\s*/, ''))
+    if (!s.s) return put(T.value.trim() ? T.value.trimEnd() + '\n' + s.m : s.m)
+    if (T.value.trim() || pics.length || files.length) return toast('Send or clear your message first')
+    if (pending || !up) return toast('Not ready yet. Try again in a moment')
+    buzz(16); go({ t: 'send', id, cwd, text: s.m, mode, model, effort, fast, think, images: [] })
+  })
+}
+function slotButton(i) {
+  const s = slots()[i], edit = () => { slot = i; goPage('action', 1) }; let t = 0, held = false
+  const b = el('button', { className: 'cir own' + (s ? '' : ' none') }, !s ? ph('plus') : s.m ? el('b', { textContent: s.n || [...s.m][0].toUpperCase() }) : ph(s.w ? SWITCH[s.w]?.[0] || 'code' : ICON[s.a] || 'code'))
+  b.setAttribute('aria-label', s ? slotName(s) + '. Hold to change' : 'Add a button of your own'); b.title = s ? slotName(s) : 'Add a button'
+  if (s?.w) { b.classList.add('sw1'); b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', !!SWITCH[s.w]?.[1]()) }
+  const hold = () => { if (held) return; held = true; clearTimeout(t); buzz(22); edit() }
+  b.onpointerdown = () => { held = false; if (s) t = setTimeout(hold, 480) }; b.onpointerup = b.onpointercancel = b.onpointerleave = () => clearTimeout(t)
+  b.oncontextmenu = e => { e.preventDefault(); if (s) hold() }
+  b.onclick = () => { if (held) { held = false; return } s ? runSlot(s) : edit() }
+  return b
+}
+function actionPage() {
+  const s = slots()[slot], save = v => { setSlot(slot, v); setDepth === 2 ? history.back() : goPage('quick', -1) }
+  const row = (pic, t, d, v, on) => { const b = el('button', { className: 'arow', onclick: () => save(v) }, ph(pic), el('span', {}, t, d ? el('small', { textContent: d }) : null)); b.setAttribute('aria-pressed', !!on); return b }
+  const msg = el('textarea', { rows: 3, placeholder: 'For example: run the tests and fix what fails', value: s?.m || '' }), name = el('input', { type: 'text', maxLength: 5, placeholder: 'Test or 🧪', value: s?.n || '' }); msg.setAttribute('aria-label', 'Message'); name.setAttribute('aria-label', 'Name on the button')
+  let now = s?.m ? !!s.s : true; const keep = btn('pri', 'Save message', () => save({ m: msg.value.trim(), n: name.value.trim(), s: now })); msg.oninput = () => { keep.disabled = !msg.value.trim() }; msg.oninput()
+  const inp = el('input', { type: 'search', placeholder: 'Search actions and commands', autocomplete: 'off' }), box = el('div'); inp.setAttribute('aria-label', 'Search actions and commands')
+  const draw = () => {
+    const f = inp.value.trim().toLowerCase().replace(/^\//, ''), has = (...w) => !f || w.join(' ').toLowerCase().includes(f), kids = [], put = (h, l) => { if (l.length) kids.push(h3(h), card(...l)) }
+    put('Switches', Object.entries(SWITCH).filter(([k]) => has(k)).map(([k, [pic]]) => row(pic, k, '', { w: k }, s?.w === k)))
+    const A = actions().filter(a => a[1] !== 'Settings' && a[1] !== 'Notifications' && has(a[1], a[2])); for (const g of new Set(A.map(a => a[0]))) put(g, A.filter(a => a[0] === g).map(a => row(ICON[a[1]] || 'code', a[1], a[1] === 'Model and effort' ? '' : a[1] === 'Permissions' ? '' : a[2], { a: a[1] }, s?.a === a[1])))
+    put('Commands', commands.filter(c => has(c.name, c.description)).map(c => row('code', '/' + c.name, c.description, { c: c.name }, s?.c === c.name)))
+    box.replaceChildren(...(kids.length ? kids : [el('p', { className: 'hint', textContent: 'Nothing found' })]))
+  }
+  inp.oninput = draw; draw(); if (!commands.length) probe().then(() => { if (box.isConnected) draw() })
+  return [s ? card(line(slotName(s).slice(0, 80), 'On this button now', btn('mini', 'Remove', () => save(null)))) : el('p', { className: 'hint', textContent: 'Pick what the button does. Hold it later to change or remove it.' }),
+    h3('Your own message'), card(el('div', { className: 'amsg' }, msg, el('label', {}, el('span', { textContent: 'Name on the button' }), name), flip('Send right away', 'Off: it only goes into the message bar', () => now, v => { now = v }), keep)),
+    el('div', { className: 'find afind' }, inp), box]
+}
+// Hold a tile to open the settings behind it; a tap still does what it did. at: the heading to start from.
+function holds(b, page, at) {
+  if (!b) return b
+  let t = 0, from = null, held = false
+  const off = () => { clearTimeout(t); from = null }
+  b.addEventListener('pointerdown', e => {
+    if (e.button) return; held = false; from = { x: e.clientX, y: e.clientY }; clearTimeout(t)
+    t = setTimeout(() => {
+      held = true; buzz(30)
+      // The finger is still down: the release must not press whatever the new page puts under it.
+      const eat = v => { v.preventDefault(); v.stopPropagation() }, done = () => setTimeout(() => removeEventListener('click', eat, true), 60)
+      addEventListener('click', eat, true); addEventListener('pointerup', done, { once: true, capture: true }); addEventListener('pointercancel', done, { once: true, capture: true })
+      goPage(page, 1)
+      const pane = $('setin').querySelector('.pane'), h = at && [...pane.querySelectorAll('h3')].find(x => x.textContent === at); if (h) pane.scrollTop += h.getBoundingClientRect().top - pane.getBoundingClientRect().top - 4
+    }, 420)
+  })
+  b.addEventListener('pointermove', e => { if (from && Math.hypot(e.clientX - from.x, e.clientY - from.y) > 10) off() })
+  for (const n of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(n, off)
+  b.addEventListener('contextmenu', e => e.preventDefault()); b.classList.add('holds')
+  return b
+}
+function ccPage() {
+  const dark = document.documentElement.dataset.theme !== 'light', small = (k, pic, n) => el('button', { onclick: () => goPage(k, 1) }, ph(pic), el('span', { textContent: n }))
+  return [el('div', { className: 'bento' }, cornerTile(dark), usageTile(),
+    holds(flipTile('Saver', 'battery-charging', 't-sav', saverNow() === 'on', v => { setSaver(v ? 'on' : M.canTell ? 'auto' : 'off'); redraw() }), 'motion'),
+    el('div', { className: 'round' }, canBuzz ? holds(flipTile('Haptics', 'vibrate', 'cir', store.get('haptics', false), v => { setBuzz(v); redraw(); if (v) toast('Haptics on. Feel nothing? Open Motion and tap Buzz') }), 'motion') : null, slotButton(0), slotButton(1)), holds(flipTile('Glass', 'drop', 't-glass', frosted(), v => look('mglass', v, true)), 'background', 'Glass'),
+    thick('Detail', DEPTH, depth, setDepthOf, 't-det', 'stack'),
+    canWake ? flipTile('Awake', 'coffee', 't-wake', store.get('awake', false), v => { store.set('awake', v); wake(); redraw(); if (v) toast('The screen stays on while Claude works in the open chat') }) : holds(flipTile('Black', 'moon', 't-wake', store.get('oled', false), v => look('oled', v, true)), 'look'),
+    el('div', { className: 'bt t-note' }, el('button', { className: 'nl', onclick: () => goPage('alerts', 1) }, ph(bellPic()), el('b', { textContent: 'Alerts' })), levelSeg()),
+    el('nav', { className: 'strip' }, small('text', 'text-aa', 'Text'), small('chat', 'chat-circle-dots', 'Chat'), small('motion', 'lightning', 'Motion'), small('connectors', 'plugs-connected', 'Connect')))]
+}
+// How far into the settings you are, as steps in the browser's history: 0 closed, 1 open, 2 on a page.
+let setDepth = 0, skipPop = false, slideBy = 0
+function goPage(k, way = 0) {
+  if (way > 0 && setDepth === 1) { setDepth = 2; history.pushState({ set: 2 }, '') }
+  setPage = k; slideBy = way; drawPage(false); slideBy = 0
+}
+const backPage = () => setDepth === 2 ? history.back() : goPage('quick', -1)
+// Android's back gesture asks to close the dialog.
+$('set').addEventListener('cancel', e => { if (setDepth === 2 && inCc() && setPage !== 'quick') { e.preventDefault(); history.back() } })
+$('set').addEventListener('close', () => { for (const n of document.querySelectorAll('main,#drawer')) n.classList.remove('under'); if (!setDepth) return; const d = setDepth; setDepth = 0; if (history.state?.set) { skipPop = true; history.go(-d) } })
+// Pull the sheet down by its top to close it.
+{ let g = null; const S = $('set'), end = () => { if (!g) return; const go = g.d > 110 || g.d > 24 && g.v > .5; g = null; S.classList.remove('pull'); if (go) close(); S.style.transform = '' }
+  S.addEventListener('pointerdown', e => { if (S.classList.contains('cc') && e.target.closest('.shead') && !e.target.closest('button')) { g = { y: e.clientY, d: 0, v: 0, t: e.timeStamp }; S.setPointerCapture(e.pointerId); S.classList.add('pull') } })
+  S.addEventListener('pointermove', e => { if (!g) return; const d = Math.max(0, e.clientY - g.y); g.v = (d - g.d) / Math.max(1, e.timeStamp - g.t); g.d = d; g.t = e.timeStamp; S.style.transform = `translateY(${d}px)` })
+  S.addEventListener('pointerup', end); S.addEventListener('pointercancel', end) }
+let setPage = 'quick', pageT = 0
+function redraw() { if (!$('set').open || $('setin').querySelector('.picking:not(.done)')) return; const mixed = $('setin').querySelector('.corner.done'); if ($('set').classList.contains('cc') !== inCc()) frame(); drawPage(true); if (mixed) $('setin').querySelector('.corner')?.reform?.(mixed) }
+narrow.addEventListener('change', redraw)
 function drawPage(keep) {
   const pane = $('setin').querySelector('.pane'), y = pane.scrollTop, [k, n, f] = PAGES.find(p => p[0] === setPage)
   for (const b of $('setin').querySelectorAll('.snav button')) { b.classList.toggle('on', b.dataset.k === k); b.setAttribute('aria-current', b.dataset.k === k ? 'page' : 'false'); if (b.dataset.k === k) b.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }
-  const put = () => { pane.replaceChildren(el('h2', { textContent: n }), ...f().filter(Boolean)); pane.scrollTop = keep ? y : 0; if (!keep) { pane.classList.remove('in'); void pane.offsetWidth; pane.classList.add('in') } }
-  clearTimeout(pageT); if (keep || still() || !$('set').open || !pane.children.length) return put()
+  const cc = inCc(), home = cc && k === 'quick', way = slideBy
+  const put = () => { if (cc) { $('setin').querySelector('.ttl').textContent = home ? 'Settings' : NOW[k]?.[0] || n; $('set').classList.toggle('home', home) } pane.replaceChildren(...(cc ? [] : [el('h2', { textContent: n })]), ...(home ? ccPage() : f()).filter(Boolean)); pane.scrollTop = keep ? y : 0; if (!keep) { pane.classList.remove('in'); if (cc) { if (way && !still()) pane.animate([{ opacity: 0, transform: `translateY(${way * 56}px)` }, {}], { duration: 260, easing: 'cubic-bezier(.32,.72,0,1)' }) } else { void pane.offsetWidth; pane.classList.add('in') } } }
+  clearTimeout(pageT); if (keep || cc || still() || !$('set').open || !pane.children.length) return put()
   pane.classList.remove('in'); pane.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 90, fill: 'forwards' }).onfinish = e => { put(); e.target.cancel() }
 }
 // Fetch every part of the page anew, past any cache, and load it.
 async function freshPage() { await Promise.all([...document.scripts].map(s => s.src).concat(new URL('app.css', location.href).href, new URL('more.js', location.href).href).filter(Boolean).map(u => fetch(u, { cache: 'reload' }).catch(() => {}))); location.reload() }
-function settings(page = setPage) {
-  if (page === 'look') page = 'themes'
+// Takes back the look, not the layout. Asks for a second tap first.
+function resetBtn() {
+  let sure = 0; const rs = btn('mini plain', 'Reset look', () => {
+    if (!sure) { rs.textContent = 'Tap again to reset'; sure = setTimeout(() => { sure = 0; rs.textContent = 'Reset look' }, 3000); return }
+    clearTimeout(sure); sure = 0; rs.textContent = 'Reset look'
+    const go = () => { for (const k of ['style', 'theme', 'oled', 'mglass', 'colour', 'shade', 'colors', 'glass', 'fonts', 'bg']) localStorage.removeItem('pocket.' + k); applyTheme(); redraw() }
+    document.startViewTransition && !still() ? document.startViewTransition(go) : go(); toast('Look reset. Your picture and font files are kept')
+  }); return rs
+}
+// What stays while the pages change: a side list on a wide screen, only a title on a phone in Modern.
+function frame() {
+  const cc = inCc(); for (const n of document.querySelectorAll('main,#drawer')) n.classList.toggle('under', cc)
+  const nav = (k => { setPage = k; drawPage(false) }); $('set').classList.toggle('cc', cc); $('set').classList.remove('home')
+  const x = el('button', { className: 'ic', onclick: close }, cc ? ph('x') : icon('M6 6l12 12M18 6L6 18')); x.setAttribute('aria-label', 'Close settings')
+  const again = el('button', { className: 'ic', onclick: () => { again.classList.add('spin'); freshPage() } }, cc ? ph('arrow-clockwise') : icon('M20 11a8 8 0 1 0-2.300 6.300M20 5v6h-6')); again.setAttribute('aria-label', 'Reload Pocket'); again.title = 'Reload Pocket'
+  const back = el('button', { className: 'ic back', onclick: backPage }, ph('caret-left')); back.setAttribute('aria-label', 'All settings')
+  const logo = icon('M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z'); logo.classList.add('solid')
+  const pane = el('div', { className: 'pane' })
+  $('setin').replaceChildren(el('div', { className: 'shead' }, cc ? back : logo, el('div', { className: 'ttl' }, 'Settings'), cc ? resetBtn() : null, again, x), ...(cc ? [pane] : [el('nav', { className: 'snav' }, ...PAGES.filter(p => !p[3]).map(([k, n]) => { const b = el('button', { textContent: n, onclick: () => nav(k) }); b.dataset.k = k; return b })), pane, el('div', { className: 'sfoot' }, resetBtn(), btn('pri', 'Done', close))]))
+}
+function settings(page = inCc() ? 'quick' : setPage) {
   const fresh = !$('set').open; setPage = page
   if (fresh) { close(); side(false) }
-  if (fresh || !$('setin').querySelector('.snav')) {
-    const x = el('button', { className: 'ic', onclick: close }, icon('M6 6l12 12M18 6L6 18')); x.setAttribute('aria-label', 'Close settings')
-    const again = el('button', { className: 'ic', onclick: () => { again.classList.add('spin'); freshPage() } }, icon('M20 11a8 8 0 1 0-2.300 6.300M20 5v6h-6')); again.setAttribute('aria-label', 'Reload Pocket'); again.title = 'Reload Pocket'
-    const logo = icon('M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z'); logo.classList.add('solid')
-    let sure = 0; const rs = btn('mini plain', 'Reset look', () => {
-      if (!sure) { rs.textContent = 'Tap again to reset'; sure = setTimeout(() => { sure = 0; rs.textContent = 'Reset look' }, 3000); return }
-      clearTimeout(sure); sure = 0; rs.textContent = 'Reset look'
-      const go = () => { for (const k of ['style', 'theme', 'oled', 'mglass', 'colour', 'colors', 'glass', 'fonts', 'bg']) localStorage.removeItem('pocket.' + k); applyTheme(); redraw() }
-      document.startViewTransition && !still() ? document.startViewTransition(go) : go(); toast('Look reset. Your picture and font files are kept')
-    })
-    $('setin').replaceChildren(el('div', { className: 'shead' }, logo, el('div', { className: 'ttl' }, 'Settings'), again, x),
-      el('nav', { className: 'snav' }, ...PAGES.map(([k, n]) => el('button', { textContent: n, onclick: () => { setPage = k; drawPage(false) } }, ))), el('div', { className: 'pane' }), el('div', { className: 'sfoot' }, rs, btn('pri', 'Done', close)))
-    $('setin').querySelectorAll('.snav button').forEach((b, i) => { b.dataset.k = PAGES[i][0] })
-  }
+  if (fresh) frame()
   drawPage(false)
-  if (fresh) { $('set').showModal(); document.activeElement?.blur() }
+  if (fresh) { $('set').showModal(); document.activeElement?.blur(); if (inCc()) homeUsage(true); if (inCc()) { setDepth = 1; history.pushState({ set: 1 }, '') } }
 }
 $('gear').onclick = () => settings()
 addEventListener('pocket-look', () => { for (const n of $('setin').querySelectorAll('.note[data-slot]')) n.textContent = LOOK.status[n.dataset.slot] || '' })
@@ -810,7 +1264,7 @@ $('send').onclick = () => {
   const text = [T.value.trim(), ...files.map(f => `@"${f.path}"`)].filter(Boolean).join('\n'); if (!text && !pics.length) return
   if (!$('cmds').hidden) flow(() => { $('cmds').hidden = true })
   if (panel === 'bar') close()
-  inUse = false; go({ t: 'send', id, cwd, text, mode, model, effort, fast, think, images: pics.map(({ type, data }) => ({ type, data })) })
+  inUse = false; buzz(16); go({ t: 'send', id, cwd, text, mode, model, effort, fast, think, images: pics.map(({ type, data }) => ({ type, data })) })
 }
 $('stop').onclick = () => tx({ t: 'stop', id })
 // In the Modern design on a phone the bar is one line until you use it.
@@ -899,9 +1353,9 @@ const busyToast = t => { toast(t); clearTimeout(tt) }
 // ---------- menu ----------
 const sect = t => el('h3', { textContent: t })
 let menuDraw = null
-function menu() {
-  const inp = el('input', { type: 'search', placeholder: 'Search actions and commands', autocomplete: 'off' }), box = el('div'); inp.setAttribute('aria-label', 'Search actions and commands')
-  const c = !!id, A = [
+// Everything the menu can do: section, name, what it does, the action, and whether it can be used now.
+function actions() {
+  const c = !!id; return [
     ['Message', 'Add photos or files', 'Attach from this device', addSheet, 1], ['Message', 'Mention a file', 'Point Claude at a project file', mention, 1],
     ['Files', 'Browse files', '', () => openFiles(), 1], ['Files', 'Terminal', '', () => M.openTerm(), 1], ['Files', 'Continue in the terminal', 'Opens this chat in Claude Code’s own interface', () => M.newTerm({ chat: id }), c],
     ['Chat', 'New chat', 'Start in the same folder', () => { store.set('cwd', short(cwd)); newChat() }, 1], ['Chat', 'Rewind', 'Go back to an earlier message', rewindList, c], ['Chat', 'Copy this chat', 'Continue in a copy, keep the original', () => forkAt(), c],
@@ -909,7 +1363,11 @@ function menu() {
     ['Chat', 'Tasks and agents', 'See, stop, or move work to the background', tasksSheet, c], ['Chat', 'Copy last reply', '', () => { const l = [...$('log').querySelectorAll('.acts button')].filter(b => b.mark).pop(); l ? copyText(l.mark) : toast('No reply yet') }, c], ['Chat', 'Export', 'Save or share as a text file', exportChat, c],
     ['Model', 'Model and effort', $('model').textContent, modelSheet, 1], ['Model', 'Permissions', MODES[mode]?.[0] || mode, modeSheet, 1], ['Model', 'Output style', 'How Claude writes its replies', styleSheet, 1], ['Model', 'Context', 'What fills the context window', contextSheet, c], ['Model', 'Compact', 'Summarize older messages to free space', () => { T.value.trim() ? toast('Send or clear your message first') : go({ t: 'send', id, cwd, text: '/compact', mode, model, effort, fast, think, images: [] }) }, c],
     ['Setup', 'Stats', 'Costs, usage and system', () => M.openStats(), 1], ['Setup', 'Account and usage', 'Plan limits and version', usageSheet, 1], ['Setup', 'Connectors', 'MCP servers and claude.ai connectors', () => settings('connectors'), 1], ['Setup', 'Instructions and memory', 'CLAUDE.md and saved notes', memorySheet, 1], ['Setup', 'Permission rules and hooks', '', rulesSheet, 1],
-    ['Pocket', 'Settings', 'Themes, colours, fonts, layout', () => settings('look'), 1], ['Pocket', 'Notifications', pushOn() ? 'On' : 'Off', () => settings('alerts'), 1]]
+    ['Pocket', 'Settings', 'Themes, colours, fonts, layout', () => settings(), 1], ['Pocket', 'Notifications', nameOf(LEVELS, level()), () => settings('alerts'), 1]]
+}
+function menu() {
+  const inp = el('input', { type: 'search', placeholder: 'Search actions and commands', autocomplete: 'off' }), box = el('div'); inp.setAttribute('aria-label', 'Search actions and commands')
+  const A = actions()
   menuDraw = () => {
     const f = inp.value.trim().toLowerCase().replace(/^\//, ''), kids = []; let g = ''
     for (const [s, t, d, fn, ok] of A) { if (!ok || (f && !(t + ' ' + d).toLowerCase().includes(f))) continue; if (s !== g) kids.push(sect(g = s)); kids.push(el('button', { className: 'row1', onclick: () => { close(); fn() } }, t, d ? el('small', { textContent: d }) : null)) }
@@ -980,7 +1438,7 @@ async function filesSheet(at = cwd, how = '') {
 // Files sit in a sidebar on the side you choose, or in a popup.
 const filesPos = () => store.get('filesPos', 'right'), wide = matchMedia('(min-width:1200px)')
 let filesBack = () => {}, filesOn = false, filesAt = '', filesCwd = ''
-function showFiles(o) { const was = filesOn; filesOn = o; document.body.classList.toggle('files', o); if (wide.matches) store.set('filesOpen', o); $('tree').setAttribute('aria-expanded', o); if (M.full() && was !== o) M.panel($('files'), o); M.tabs() }
+function showFiles(o) { const was = filesOn; filesOn = o; document.body.classList.toggle('files', o); room(); if (wide.matches) store.set('filesOpen', o); $('tree').setAttribute('aria-expanded', o); if (M.full() && was !== o) M.panel($('files'), o); M.tabs() }
 function openFiles(at = cwd) { if (M.view() !== 'chat') M.show('chat'); if (!$('set').open) { side(false); close() } filesCwd = short(cwd); if (filesPos() === 'popup' && !M.full()) return filesSheet(at); if (!$('filesin').children.length) $('filesin').replaceChildren(el('p', { className: 'hint', textContent: 'Loading…' })); showFiles(true); filesSheet(at) }
 $('tree').onclick = () => filesOn ? showFiles(false) : openFiles()
 document.body.dataset.files = filesPos()
@@ -1111,7 +1569,10 @@ function paintWork() {
   if (!c.classList.contains(pose)) c.replaceWith(clawd(pose))
   $('work').querySelector('em').textContent = where && !st.live ? `Working in ${where}…` : partial?.k === 'think' ? 'Thinking…' : 'Working…'
 }
-function paint() {
+// A double tick when Claude finishes in the chat you are looking at.
+let beat = [null, false]
+function pulse() { const [i, b] = beat; beat = [id, !!st.busy]; if (b && !st.busy && i === id && !document.hidden) buzz([12, 80, 24]) }
+function paint() { wake(); pulse();
   const has = T.value.trim() || pics.length || files.length
   document.querySelector('main>header').classList.toggle('chat', !!id)
   $('title').children[0].textContent = id ? title || 'Chat' : 'New chat'
@@ -1144,7 +1605,7 @@ let tall = 0, vh = 0, fitAf = 0
 const fit = () => { fitAf = 0; if (vv.scale > 1.01) return; const h = Math.round(vv.height); tall = Math.max(tall, h); document.body.classList.toggle('kb', !VK && matchMedia('(pointer:coarse)').matches && h < tall - 140 && /TEXTAREA|INPUT|IFRAME/.test(document.activeElement?.tagName)); if (h === vh) return; vh = h; document.documentElement.style.setProperty('--vh', h + 'px'); scrollTo(0, 0); if (stick) bottom() }
 if (vv) { vv.addEventListener('resize', () => { fitAf ||= requestAnimationFrame(fit) }); fit() }
 
-M = more({ $, el, btn, icon, store, req, toast, toastDo, sheet, done, close, toggle, h3, card, line, segment, bar, clock, short, base, sizeOf, still, side, fill, openChat, newChat, openFiles, showFiles, settings, here, paint: () => paint(), mention: mention1,
+M = more({ buzz, $, el, btn, icon, store, req, toast, toastDo, sheet, done, close, toggle, h3, card, line, segment, bar, clock, short, base, sizeOf, still, side, fill, openChat, newChat, openFiles, showFiles, settings, here, paint: () => paint(), mention: mention1,
   cwd: () => cwd, list: () => list, usage: () => homeUsage(true), keyboard: h => keyboard(h), online: async () => { for (let i = 0; i < 100 && !up; i++) await new Promise(r => setTimeout(r, 100)); return up }, filesOn: () => filesOn, filesAt: () => filesAt, filesBack: () => filesBack(), reloadFiles: () => filesOn || filesPos() === 'popup' && $('sheet').open ? filesSheet(filesAt, 'again') : 0, earlyFiles: () => { if (!filesOn && M.full()) filesSheet(cwd, 'early') } })
 addEventListener('orientationchange', () => { tall = 0 })
 // The chat runs on behind the header, so the header and the shade below it are one.
