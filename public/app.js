@@ -1076,7 +1076,7 @@ function usageTile() {
 // Two buttons of your own. A slot holds an action of the menu { a }, a command { c }, a switch { w } or a message { m, n, s }.
 const ICON = {'Add photos or files': 'paperclip', 'Mention a file': 'at', 'Browse files': 'folder', 'Terminal': 'terminal-window', 'Continue in the terminal': 'terminal', 'New chat': 'note-pencil', 'Rewind': 'clock-counter-clockwise', 'Copy this chat': 'copy', 'Side question': 'question', 'Find in this chat': 'magnifying-glass', 'Files changed': 'git-diff', 'Bookmarks': 'bookmark-simple', 'Tasks and agents': 'list-checks', 'Copy last reply': 'clipboard-text', 'Export': 'export', 'Model and effort': 'cpu', 'Permissions': 'shield-check', 'Output style': 'pen-nib', 'Context': 'gauge', 'Compact': 'arrows-in', 'Stats': 'chart-bar', 'Account and usage': 'user-circle', 'Connectors': 'plugs-connected', 'Instructions and memory': 'notebook', 'Permission rules and hooks': 'lock-key', 'Settings': 'gear-six', 'Notifications': 'bell'}
 const SWITCH = { 'Notifications': ['bell', pushOn, v => canPush ? setPush(v) : settings('alerts')], 'Pure black': ['moon-stars', () => store.get('oled', false), v => look('oled', v, true)] }
-const slots = () => { const l = store.get('slots', []); return [l[0] || null, l[1] || null] }
+const slots = () => { const l = store.get('slots', []); return [l[0] || null, l[1] || null, l[2] || null] }
 const setSlot = (i, v) => { const l = slots(); l[i] = v; store.set('slots', l) }
 const slotName = s => s.a || s.w || (s.c ? '/' + s.c : s.m)
 let slot = 0
@@ -1148,7 +1148,8 @@ function ccPage() {
   const dark = document.documentElement.dataset.theme !== 'light', small = (k, pic, n) => el('button', { onclick: () => goPage(k, 1) }, ph(pic), el('span', { textContent: n }))
   return [el('div', { className: 'bento' }, cornerTile(dark), usageTile(),
     holds(flipTile('Saver', 'battery-charging', 't-sav', saverNow() === 'on', v => { setSaver(v ? 'on' : M.canTell ? 'auto' : 'off'); redraw() }), 'motion'),
-    el('div', { className: 'round' }, canBuzz ? holds(flipTile('Haptics', 'vibrate', 'cir', store.get('haptics', false), v => { setBuzz(v); redraw(); if (v) toast('Haptics on. Feel nothing? Open Motion and tap Buzz') }), 'motion') : null, slotButton(0), slotButton(1)), holds(flipTile('Glass', 'drop', 't-glass', frosted(), v => look('mglass', v, true)), 'background', 'Glass'),
+    el('div', { className: 'round' }, canBuzz ? holds(flipTile('Haptics', 'vibrate', 'cir', store.get('haptics', false), v => { setBuzz(v); redraw(); if (v) toast('Haptics on. Feel nothing? Open Motion and tap Buzz') }), 'motion') : null, slotButton(0), slotButton(1), canBuzz ? null : slotButton(2))          // iPhones cannot vibrate from a page: a third button of your own takes that place
+   , holds(flipTile('Glass', 'drop', 't-glass', frosted(), v => look('mglass', v, true)), 'background', 'Glass'),
     thick('Detail', DEPTH, depth, setDepthOf, 't-det', 'stack'),
     canWake ? flipTile('Awake', 'coffee', 't-wake', store.get('awake', false), v => { store.set('awake', v); wake(); redraw(); if (v) toast('The screen stays on while Claude works in the open chat') }) : holds(flipTile('Black', 'moon', 't-wake', store.get('oled', false), v => look('oled', v, true)), 'look'),
     el('div', { className: 'bt t-note' }, el('button', { className: 'nl', onclick: () => goPage('alerts', 1) }, ph(bellPic()), el('b', { textContent: 'Alerts' })), levelSeg()),

@@ -67,6 +67,9 @@ Pocket listens on `127.0.0.1` only. It has **no sign-in of its own**, so put it 
 To add it to your phone, use the browser menu, **Add to Home screen**. Notifications and installing need HTTPS
 (or `127.0.0.1`). On iPhone, notifications work only from the Home screen app.
 
+Haptics work on Android in Chrome and other Chromium browsers. iPhones and iPads have none in any browser, because
+Apple's WebKit does not let web pages vibrate the device. There, a third button of your own takes the place of the Haptics button.
+
 ## Security
 
 **Anyone who can open Pocket can do anything your user can do on the machine.** Claude Code runs commands, and
