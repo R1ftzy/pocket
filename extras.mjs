@@ -5,10 +5,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { query, getSessionInfo, getSessionMessages, getSubagentMessages, forkSession, archiveSession, unarchiveSession, deleteSession } from '@anthropic-ai/claude-agent-sdk'
+import { query, listSessions, getSessionInfo, getSessionMessages, getSubagentMessages, forkSession, archiveSession, unarchiveSession, deleteSession } from '@anthropic-ai/claude-agent-sdk'
 
 import { terms, Term } from './term.mjs'
 import { usage as readUsage, machine } from './stats.mjs'
+import { repos } from './git.mjs'
 
 const HOME = os.homedir()
 const STATE = process.env.POCKET_STATE || path.join(HOME, '.local/state/pocket')
@@ -18,7 +19,7 @@ async function replaceFile(file, text) { const t = `${file}.${randomUUID().slice
 
 // ---------- small saved state: unread marks and bookmarks ----------
 const FILE = path.join(STATE, 'state.json')
-export const saved = { unread: {}, marks: {} }
+export const saved = { unread: {}, marks: {}, project: {}, look: {} }
 try { Object.assign(saved, JSON.parse(fs.readFileSync(FILE, 'utf8'))) } catch (e) { if (e.code !== 'ENOENT') console.warn('state.json could not be read:', e.message) }
 export function save() { fs.mkdirSync(STATE, { recursive: true, mode: 0o700 }); fs.writeFileSync(FILE + '.tmp', JSON.stringify(saved), { mode: 0o600 }); fs.renameSync(FILE + '.tmp', FILE) }
 
@@ -196,6 +197,7 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
       return { ...u, chats: Object.fromEntries(top.filter(([k]) => pick.has(k))) }
     },
     async machine() { return machine(CONFIG) },
+    async git() { return repos(async () => [...new Set((await listSessions({ limit: 150 })).map(s => s.cwd).filter(c => c && c !== HOME && !c.startsWith('/tmp/')))]) },
 
     // ---------- connectors ----------
     async mcpAdd({ cwd, name, kind, target, header, where }) {
@@ -329,12 +331,20 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
       const { out } = await run('rg', ['-l', '-i', '-F', '--max-depth', '2', '-g', '*.jsonl', '-e', JSON.stringify(q).slice(1, -1), '--', path.join(CONFIG, 'projects')])
       return out.split('\n').map(f => path.basename(f, '.jsonl')).filter(x => UUID.test(x))
     },
+    // The project you chose for a chat. null: Pocket finds it again.
+    async project({ id, name }) { if (name == null) delete saved.project[need(id)]; else saved.project[need(id)] = String(name).trim().slice(0, 60); save(); pushList() },
+    // The name and colour you gave a project. Without them it has the name of its folder and a colour of its own. -1 is grey.
+    async projectLook({ project, name, hue }) {
+      const p = String(project || '').slice(0, 200), n = String(name || '').trim().slice(0, 60), look = {}; if (!p) throw new Error('No project')
+      if (n && n !== p) look.name = n; if (Number.isInteger(hue) && hue >= -1 && hue < 360) look.hue = hue
+      if (Object.keys(look).length) saved.look[p] = look; else delete saved.look[p]; save(); pushList()
+    },
     async archive({ id, on }) { on ? await archiveSession(need(id)) : await unarchiveSession(need(id)); pushList() },
     async unread({ id, on }) { if (on) saved.unread[need(id)] = 1; else delete saved.unread[id]; save(); pushList() },
     async remove({ id }) {
       if (openElsewhere().has(need(id))) throw new Error('This chat is open in another program. Close it there first.')
       const l = lives.get(id); if (l?.busy) throw new Error('Claude is still working in this chat. Stop it first.')
-      l?.close(); await deleteSession(id); delete saved.unread[id]; delete saved.marks[id]; save(); pushList()
+      l?.close(); await deleteSession(id); delete saved.unread[id]; delete saved.marks[id]; delete saved.project[id]; save(); pushList()
     },
     async marks({ id, add, del }) {
       const m = saved.marks[need(id)] || []

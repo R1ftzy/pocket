@@ -1,6 +1,6 @@
 // Terminal, stats, connectors, file actions, the tab bar and motion. app.js passes its helpers in as P.
 export default function more(P) {
-  const { $, el, btn, icon, store, req, toast, sheet, done, close, toggle, h3, card, line, segment, bar, clock, short, base, sizeOf, still } = P
+  const { shape, hold, $, el, btn, icon, store, req, toast, sheet, done, close, toggle, h3, card, line, segment, bar, clock, short, base, sizeOf, still } = P
   const I = { term: 'M5 7l5 5-5 5M12 18h7', stats: 'M5 20V11M12 20V4M19 20v-6', files: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', chat: 'M12 4c4.7 0 8.5 3.2 8.5 7.2s-3.800 7.200-8.500 7.200c-1 0-2-.15-2.900-.42L4.500 20l1-3.600C4.200 15.100 3.500 13.300 3.500 11.200 3.500 7.200 7.300 4 12 4z', x: 'M6 6l12 12M18 6L6 18', plus: 'M12 5v14M5 12h14' }
   const ic = (d, label, f) => { const b = el('button', { className: 'ic', onclick: f }, icon(d)); b.setAttribute('aria-label', label); b.title = label; return b }
   const root = document.documentElement, phone = matchMedia('(max-width:999px)'), tap = () => P.buzz(10)
@@ -148,9 +148,19 @@ export default function more(P) {
   }, { passive: true, capture: true })
   $('tstrip').addEventListener('scrollend', rested, { capture: true })
   // A sideways swipe on the terminal itself: the names follow.
-  let from = 0, wide = 1, marks = []
+  // To the right on the first terminal there is no other one: then the chat list comes in.
+  let from = 0, wide = 1, marks = [], sideP = 0
   function swipe(d) {
-    if (d.on === 'start') { if (!full() || terms.length < 2 || popping) return; finger = 2; from = at(cur); wide = track.getBoundingClientRect().width || 1; marks = stops(); reel().classList.add('held') }
+    if (d.on === 'start') { if (!full() || popping) return; finger = 4; from = at(cur); return }
+    if (finger === 4) {
+      if (d.on === 'end' || !d.dx) { if (d.on === 'end') finger = 0; return }
+      if (d.dx > 0 && from <= 0) { finger = 3; document.body.classList.add('drag') } else if (terms.length < 2) { finger = 0; return } else startReel()
+    }
+    if (finger === 3) {
+      if (d.on === 'end') { finger = 0; cancelAnimationFrame(af); af = 0; document.body.classList.remove('drag'); place(null); return P.side(Math.abs(d.v) > .35 ? d.v > 0 : sideP > .5) }
+      sideP = Math.max(0, Math.min(1, d.dx / W())); af ||= requestAnimationFrame(() => { af = 0; if (finger === 3) place(sideP) }); return
+    }
+    function startReel() { finger = 2; wide = track.getBoundingClientRect().width || 1; marks = stops(); reel().classList.add('held') }
     if (finger !== 2) return; const n = terms.length - 1, x = from - d.dx / wide
     if (d.on === 'end') { const i = Math.max(0, Math.min(n, Math.abs(d.v) > .35 ? from - Math.sign(d.v) : Math.abs(x - from) > .28 ? (x < from ? Math.floor(x) : Math.ceil(x)) : from)); return pick(terms[i].id) }
     pos = x < 0 ? x * .25 : x > n ? n + (x - n) * .25 : x; lay(); const p = Math.max(0, Math.min(n, pos)), i = Math.min(n - 1, Math.floor(p)); reel().scrollLeft = marks[i] + (marks[i + 1] - marks[i]) * (p - i)
@@ -188,49 +198,99 @@ export default function more(P) {
   async function openTerm() { P.side(false); close(); if (P.filesOn() && phone.matches) P.showFiles(false); show('term'); await settle(); if (!await P.online()) return toast('Not connected. Try again in a moment.'); await listTerms(); if (!terms.length) return newTerm(); pick(at(cur) >= 0 ? cur : terms.at(-1).id, false, true) }
 
   // ---------- stats ----------
-  let tick = 0, stat = null, mach = null, range = '14'
+  let tick = 0, stat = null, mach = null, range = '30', barAt = null
   const usd = n => n >= 1000 ? `$${Math.round(n).toLocaleString('en')}` : n >= 100 ? `$${n.toFixed(0)}` : `$${n.toFixed(2)}`, tok = n => n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n)
   const nice = m => { const x = m.match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-|$)/); return x ? `${x[1][0].toUpperCase() + x[1].slice(1)} ${x[2]}${x[3] ? '.' + x[3] : ''}` : m }
   const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-  function openStats() { bare(); const cut = full() && !still() && stat && (P.filesOn() || view === 'term') ? {} : null; split = cut; P.side(false); close(); if (P.filesOn() && phone.matches) P.showFiles(false); show('stats'); shadeTop(); drawStats(); split = null; if (cut?.n) splitTo(cut); clearInterval(tick); let n = 0; const go = () => { if (document.hidden || view !== 'stats') return; if (n++ % 6 === 0) pull(); live() }; cut ? setTimeout(go, 520) : go(); tick = setInterval(go, 5000); P.usage() }
+  function openStats() { bare(); const cut = full() && !still() && stat && (P.filesOn() || view === 'term') ? {} : null; split = cut; P.side(false); close(); if (P.filesOn() && phone.matches) P.showFiles(false); show('stats'); shadeTop(); drawStats(); split = null; if (cut?.n) splitTo(cut); clearInterval(tick); let n = 0; const go = () => { if (document.hidden || view !== 'stats') return; if (n++ % 6 === 0) { pull(); pullGit() } live() }; cut ? setTimeout(go, 520) : go(); tick = setInterval(go, 5000); P.usage() }
   const pull = async () => { try { stat = await req('stats', {}); drawStats() } catch (e) { if (!stat) $('statin').replaceChildren(el('p', { className: 'hint', textContent: e.message })) } }
+  // ---------- git ----------
+  let repos = null, allRepos = false; const pullGit = async () => { try { repos = await req('git', {}); drawGit() } catch {} }
+  const KIND = f => f.s === '??' ? 'New' : f.s === 'UU' ? 'Conflict' : f.s.includes('D') ? 'Deleted' : f.s.includes('R') ? 'Renamed' : f.s.includes('A') ? 'Added' : 'Changed'
+  const gitSays = r => r.error ? 'Could not be read' : [r.count ? `${r.count} changed` : '', r.ahead ? `${r.ahead} to push` : '', r.behind ? `${r.behind} to pull` : ''].filter(Boolean).join(' · ')
+  // One shape for each count, here and in the rows: a cookie changed, a point up to push, a point down to pull.
+  const GSH = { changed: 'cookie9', 'to push': 'pent', 'to pull': 'pentdn' }
+  const mark = (t, n, cls = '') => n ? el('span', { className: 'gm ' + cls, title: `${n} ${t}`, ariaLabel: `${n} ${t}` }, shape(GSH[t], n > 999 ? '1k' : String(n))) : null
+  function drawGit(more) {
+    const box = $('sgit'); if (!box || !repos) return; if (!repos.length) return P.fill(box, [])
+    // What waits for you first, then the clean ones, each by its last commit.
+    const by = (a, b) => !gitSays(a) - !gitSays(b) || (b.at || 0) - (a.at || 0), l = [...repos].sort(by), all = k => repos.reduce((n, r) => n + (r[k] || 0), 0), few = allRepos || l.length < 7 ? l : l.slice(0, 5)
+    const blob = (n, t, cls) => el('div', { className: `stile shp ${cls}` + (n ? ' lit' : '') }, el('small', { textContent: t }), shape(GSH[t], String(n)))
+    P.fill(box, [h3('Git'), el('div', { className: 'gsum' }, el('div', { className: 'gc' + (all('count') ? ' lit' : '') }, shape('cookie12', [el('b', { textContent: all('count') }), el('small', { textContent: 'changed' })])), el('div', { className: 'gpair' }, blob(all('ahead'), 'to push', 'gp'), blob(all('behind'), 'to pull', 'gp'))),
+      // One pipe cut in two: the name, and what waits there.
+      ...few.map((r, i) => { const b = el('button', { className: 'gpipe' + (more && i > 4 ? ' in' : ''), onclick: () => gitSheet(r) }, el('span', { className: 'stile shp gl' }, el('span', { className: 'ht' }, el('b', { textContent: base(r.dir) }), el('small', { textContent: r.branch === '(detached)' ? 'No branch' : r.branch }))), el('span', { className: 'stile shp gr' }, ...(r.error ? ['Unreadable'] : gitSays(r) ? [mark('changed', r.count), mark('to push', r.ahead, 'up'), mark('to pull', r.behind, 'dn')].filter(Boolean) : [el('span', { className: 'gm', title: 'Clean', ariaLabel: 'Clean' }, shape('clover8', icon('M7 12.300l3.300 3.300L17 9'), 'ok'))]))); b.style.setProperty('--n', Math.min(12, i - 5)); return b }),
+      l.length < 7 ? '' : allRepos ? el('button', { className: 'stile shp gmore', onclick: () => { allRepos = false; hold($('statv'), () => box.querySelector('.gmore'), drawGit) }, textContent: 'Show less' })
+        : el('button', { className: 'stile shp gmore', onclick: () => { allRepos = true; drawGit(true) }, textContent: `Show ${l.length - 5} more` })])
+  }
+  function gitSheet(r) {
+    const o = (n, t) => el('span', { className: 'go3' + (n ? ' lit' : '') }, shape(GSH[t], String(n)), el('small', { textContent: t })), f = r.files.map(f => el('div', { className: 'gf' }, shape({ N: 'sunny', A: 'sunny', D: 'gem', C: 'cookie6', R: 'oval' }[KIND(f)[0]] || 'cookie6', KIND(f)[0], 'k' + KIND(f)[0]), el('span', {}, el('b', { textContent: base(f.f.replace(/\/$/, '')) }), el('small', { textContent: [KIND(f), f.f.includes('/') ? f.f.replace(/\/?[^/]+\/?$/, '') : ''].filter(Boolean).join(' · ') }))))
+    sheet(base(r.dir), el('p', { className: 'gwhere', textContent: [short(r.dir), r.branch === '(detached)' ? 'No branch' : r.branch].join(' · ') }), r.error ? el('p', { textContent: 'This repository could not be read.' }) : el('div', { className: 'gos' }, o(r.count, 'changed'), o(r.ahead, 'to push'), o(r.behind, 'to pull')),
+      r.subject ? el('div', { className: 'gcommit' }, el('small', { textContent: `Last commit, ${new Date(r.at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}` }), el('span', { textContent: r.subject })) : null,
+      r.count ? el('div', { className: 'gfiles' }, ...f, r.count > f.length ? el('p', { className: 'hint', textContent: `and ${r.count - f.length} more` }) : '') : null,
+      r.error ? null : el('p', { className: 'hint', textContent: r.upstream ? `Compared with ${r.upstream} as it was at the last fetch, pull or push.` : 'This branch is not linked to a remote one, so nothing is known about pushing.' }), btn('pri', 'Done', close))
+  }
   const live = async () => { try { mach = await req('machine', {}); drawMachine() } catch {} }
   // Stats, Files and the terminal share one shade behind the header. It stays while you go from one to the other.
   const shadeTop = () => { const on = view === 'stats' || full() && (view === 'term' || P.filesOn()); $('sveil').classList.toggle('on', on); document.body.classList.toggle('shaded', on) }
   const tile = (n, v, s) => el('div', { className: 'stile' }, el('small', { textContent: n }), el('b', { textContent: v }), s ? el('small', { textContent: s }) : null)
   const name = id => P.list().find(s => s.id === id)?.title || 'Another chat'
   function days(n) { const out = [], d = new Date(stat.today + 'T12:00'); d.setDate(d.getDate() - n + 1); for (let i = 0; i < n; i++, d.setDate(d.getDate() + 1)) { const k = iso(d), m = stat.days[k] || {}; out.push({ k, m, v: Object.values(m).reduce((a, b) => a + b, 0), d: new Date(d) }) } return out }
-  function chart() {
-    const l = days(+range), top = Math.max(...l.map(x => x.v), .01), tip = el('div', { className: 'ctip' }), say = x => { tip.replaceChildren(el('b', { textContent: usd(x.v) }), ` ${x.d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}`, el('small', { textContent: Object.entries(x.m).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([m, v]) => `${nice(m)} ${usd(v)}`).join(' · ') })) }
-    const bars = el('div', { className: 'cbars' }, ...l.map((x, i) => { const f = el('i'); f.style.height = Math.max(x.v ? 2 : 0, x.v / top * 100) + '%'; const b = el('button', { onclick: () => pickBar(i), onpointerenter: e => e.pointerType === 'mouse' && pickBar(i) }, f); b.setAttribute('aria-label', `${x.k}: ${usd(x.v)}`); return b }))
-    const pickBar = i => { [...bars.children].forEach((b, n) => b.classList.toggle('on', n === i)); say(l[i]) }; pickBar(l.length - 1)
-    return el('div', { className: 'chart' }, tip, bars, el('div', { className: 'cax' }, el('span', { textContent: l[0].d.toLocaleDateString([], { day: 'numeric', month: 'short' }) }), el('span', { textContent: 'Today' })))
+  // The bars for the chosen period. Without a bar chosen the words say what the whole period cost; tap a bar for that day.
+  function chart(grow) {
+    const first = Object.keys(stat.days).sort()[0] || stat.today, span = Math.max(7, Math.round((new Date(stat.today + 'T12:00') - new Date(first + 'T12:00')) / 864e5) + 1), all = days(range === 'all' ? span : +range), step = all.length > 100 ? 7 : 1, l = []
+    // More than a hundred days: a bar for each week, counted back from today.
+    for (let e = all.length; e > 0; e -= step) { const w = all.slice(Math.max(0, e - step), e), m = {}; for (const x of w) for (const k in x.m) m[k] = (m[k] || 0) + x.m[k]; l.unshift({ k: w[0].k, d: w[0].d, m, v: w.reduce((a, x) => a + x.v, 0) }) }
+    const top = Math.max(...l.map(x => x.v), .01), sum = all.reduce((a, x) => a + x.v, 0), most = all.reduce((a, x) => x.v > a.v ? x : a), date = (d, o) => d.toLocaleDateString([], { day: 'numeric', month: 'short', ...o }), tip = el('div', { className: 'ctip' })
+    const bars = el('div', { className: 'cbars' + (grow ? ' grow' : '') }, ...l.map((x, i) => { const f = el('i'); f.style.height = Math.max(x.v ? 2 : 0, x.v / top * 100) + '%'; const b = el('button', { onclick: () => { barAt = barAt === x.k ? null : x.k; draw() }, onpointerenter: e => { if (e.pointerType === 'mouse') draw(x.k) } }, f); if (i === l.length - 1) b.className = 'now'; b.style.setProperty('--n', i / l.length); b.setAttribute('aria-label', `${x.k}: ${usd(x.v)}`); return b })); bars.onpointerleave = () => draw()
+    const draw = (k = barAt) => {
+      const i = l.findIndex(x => x.k === k), x = l[i]; [...bars.children].forEach((b, n) => b.classList.toggle('on', n === i))
+      tip.replaceChildren(el('b', { textContent: usd(x ? x.v : sum) }), x ? ` ${step > 1 ? 'week from ' + date(x.d) : date(x.d, { weekday: 'short' })}` : range === 'all' ? ` since ${date(all[0].d)}` : ` in ${range} days`,
+        el('small', { textContent: x ? Object.entries(x.m).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([m, v]) => `${nice(m)} ${usd(v)}`).join(' · ') : `${usd(sum / all.length)} a day · most on ${date(most.d)}, ${usd(most.v)}` }))
+    }; draw()
+    return el('div', { className: 'chart' }, tip, bars, el('div', { className: 'cax' }, el('span', { textContent: date(all[0].d) }), el('span', { textContent: 'Today' })))
+  }
+  // ---------- the shapes of Stats: the same ones as in Settings ----------
+  const FULL = 2 * Math.PI, some$ = n => { const t = usd(n); return t.length > 6 ? t.replace(/\.\d+$/, '') : t }
+  // A row whose fill is the amount. Rows in a group are one block, cut into slices.
+  const slice = (name, sub, num, p, f, cls = '') => { const i = el('i', { className: 'sf' }); i.style.width = Math.max(0, Math.min(100, p)) + '%'; return el(f ? 'button' : 'div', { className: 'stile shp slc ' + cls, ...(f ? { onclick: f } : {}) }, i, el('span', { className: 'ht' }, el('b', { textContent: name }), sub ? el('small', { textContent: sub }) : null), num ? el('b', { className: 'num', textContent: num }) : null) }
+  const group = (...l) => el('div', { className: 'sgroup' }, ...l)
+  const ring = (p, big, small) => { const r = el('span', { className: 'sring' }, el('b', { textContent: big }), small ? el('small', { textContent: small }) : null); r.style.setProperty('--u', Math.min(100, p || 0)); return r }
+  // One block. On top today, and how it compares with a usual day; then the periods, each with its cost. The chosen one is drawn below.
+  function costs(sum) {
+    const v = sum(1), hour = Object.values(stat.chats).reduce((a, c) => a + c.hour, 0), past = days(31).slice(0, -1).filter(x => x.v > 0), usual = past.reduce((a, x) => a + x.v, 0) / past.length, r = v / usual
+    const now = el('div', { className: 'stile shp snow' }, el('div', { className: 'sbig' }, el('small', { textContent: 'Today' }), el('b', { textContent: usd(v) }), el('small', { textContent: hour ? `${usd(hour)} in the last hour` : 'Nothing in the last hour' })), usual > 0 ? shape('cookie12', [el('b', { textContent: r < 2 ? Math.round(r * 100) + '%' : (r < 10 ? r.toFixed(1) : Math.round(r)) + '×' }), el('small', {}, 'of a usual', el('br'), 'day')]) : null)
+    const box = el('div', { className: 'stop2' }, now, ...[['7', '7 days', sum(7)], ['30', '30 days', sum(30)], ['all', 'All time', stat.total.cost]].map(([k, n, v]) => { const b = el('button', { className: 'stile shp sper', onclick: () => { if (range === k) return; range = k; barAt = null; P.buzz(10); for (const x of box.querySelectorAll('.sper')) x.setAttribute('aria-pressed', x === b); box.querySelector('.chart').replaceWith(chart(true)) } }, el('small', { textContent: n }), el('b', { textContent: some$(v) })); b.setAttribute('aria-pressed', range === k); return b }), el('div', { className: 'stile shp sch' }, chart(!$('suse').querySelector('.chart'))))
+    now.dataset.sig = JSON.stringify([v, hour, stat.total.cost, stat.days]); return box
+  }
+  // Circles whose area is the cost.
+  function orbs(models) {
+    const l = models.slice(0, 4), top = Math.max(...l.map(m => m[1].month), .01), more = models.length - l.length
+    return el('div', { className: 'stile shp sorbs' }, ...l.map(([m, x], i) => { const s = 49 + 25 * Math.sqrt(x.month / top), c = el('span', { className: 'so', textContent: some$(x.month) }); c.style.width = c.style.height = s + 'px'; c.style.setProperty('--m', [100, 62, 40, 24][i] + '%'); if (i) c.classList.add('soft1'); return el('span', { className: 'sow' }, c, el('b', { textContent: nice(m) }), el('small', { textContent: tok(x.out) + ' written' })) }), more > 0 ? el('small', { className: 'smo', textContent: `and ${more} more: ${models.slice(4).map(([m, x]) => `${nice(m)} ${usd(x.month)}`).join(', ')}` }) : null)
   }
   function drawStats(ahead) {
     if (view !== 'stats' && ahead !== true) return
-    if (!$('statin').querySelector('#smach')) $('statin').replaceChildren(el('h1', { textContent: 'Stats' }), el('div', { id: 'suse' }, el('p', { className: 'hint', textContent: 'Reading your chats…' })), el('div', { id: 'smach' }))
+    if (!$('statin').querySelector('#smach')) $('statin').replaceChildren(el('h1', { textContent: 'Stats' }), el('div', { id: 'suse' }, el('p', { className: 'hint', textContent: 'Reading your chats…' })), el('div', { id: 'sgit' }), el('div', { id: 'smach' })); drawGit()
     if (!stat) return
-    const sum = n => days(n).reduce((a, x) => a + x.v, 0), chats = Object.entries(stat.chats).sort((a, b) => b[1].hour - a[1].hour || b[1].today - a[1].today || b[1].cost - a[1].cost), open = $('statin').querySelector('.schats')?.dataset.all, some = open ? chats : chats.slice(0, 8), max = Math.max(...some.map(c => c[1].cost), .01)
-    const lim = (store.get('usage', null)?.limits || []).map(l => el('div', { className: 'hlim' }, el('div', {}, el('span', { textContent: l.name }), el('b', { textContent: Math.round(l.percent) + '%' })), bar(l.percent), l.resets ? el('small', { textContent: 'Resets ' + clock(l.resets) }) : null))
-    const list = el('div', { className: 'hcard schats' }, ...some.map(([id, c]) => { const w = el('i'); w.style.width = c.cost / max * 100 + '%'; return el('button', { className: 'hrow', onclick: () => { chat(); P.openChat(id) } }, el('span', { className: 'ht' }, el('b', { textContent: name(id) }), el('small', { textContent: [c.hour ? `${usd(c.hour)} in the last hour` : '', c.today ? `${usd(c.today)} today` : '', `${tok(c.tokens)} tokens`].filter(Boolean).join(' · ') }), el('span', { className: 'sbar' }, w)), el('b', { className: 'num', textContent: usd(c.cost) })) }), !open && chats.length > 8 ? el('button', { className: 'hrow smore', onclick: () => { list.dataset.all = 1; drawStats() }, textContent: `Show all ${chats.length}` }) : null)
+    const sum = n => days(n).reduce((a, x) => a + x.v, 0), chats = Object.entries(stat.chats).sort((a, b) => b[1].hour - a[1].hour || b[1].today - a[1].today || b[1].cost - a[1].cost), open = $('statin').querySelector('.schats')?.dataset.all, some = open ? chats : chats.slice(0, 6), max = Math.max(...some.map(c => c[1].cost), .01)
+    const lims = [...(store.get('usage', null)?.limits || [])].sort((a, b) => b.percent - a.percent)
+    const list = group(...some.map(([id, c]) => slice(name(id), [c.hour ? `${usd(c.hour)} in the last hour` : '', c.today ? `${usd(c.today)} today` : '', `${tok(c.tokens)} tokens`].filter(Boolean).join(' · '), usd(c.cost), c.cost / max * 100, () => { chat(); P.openChat(id) }, c.hour ? 'hot3' : '')), !open && chats.length > some.length ? el('button', { className: 'stile shp slc smore', onclick: () => { list.dataset.all = 1; drawStats() }, textContent: `Show all ${chats.length}` }) : open && chats.length > 6 ? el('button', { className: 'stile shp slc smore', onclick: () => { delete list.dataset.all; hold($('statv'), () => $('suse').querySelector('.smore'), drawStats) }, textContent: 'Show less' }) : null); list.classList.add('schats')
     if (open) list.dataset.all = 1
-    const models = Object.entries(stat.models).sort((a, b) => b[1].month - a[1].month).filter(m => m[1].cost > 0 || m[1].out)
+    const models = Object.entries(stat.models).sort((a, b) => b[1].month - a[1].month).filter(m => m[1].month > 0)
     const had = $('suse'); if (!had.classList.contains('had')) setTimeout(() => had.classList.add('had'), 400)
-    swap($('suse'), [lim.length ? el('div', { className: 'hcard slim2' }, ...lim) : null,
-      el('div', { className: 'stiles' }, tile('Today', usd(sum(1))), tile('7 days', usd(sum(7))), tile('30 days', usd(sum(30))), tile('All time', usd(stat.total.cost), `${tok(stat.total.in + stat.total.out + stat.total.read)} tokens`)),
-      el('div', { className: 'hcard sch' }, el('div', { className: 'line' }, el('span', { className: 'lbl' }, 'Cost per day'), segment('Days', [['14', '14 d'], ['30', '30 d'], ['90', '90 d']], () => range, v => { range = v; drawStats() })), chart()),
-      h3('Chats'), list, h3('Models, 30 days'), el('div', { className: 'hcard' }, ...models.map(([m, x]) => el('div', { className: 'srow' }, el('span', { className: 'ht' }, el('b', { textContent: nice(m) }), el('small', { textContent: `${tok(x.out)} written · ${tok(x.in + x.read)} read, all time` })), el('b', { className: 'num', textContent: usd(x.month) })))),
+    swap($('suse'), [costs(sum),
+      lims.length ? el('div', { className: 'slims' }, ...lims.map(l => slice(l.name.replace('This week, all models', 'Week').replace('Current ', '').replace('This week, ', 'Week, '), l.resets ? 'Resets ' + clock(l.resets) : '', Math.round(l.percent) + '%', l.percent, null, l.percent >= 80 ? 'high' : 'hot3'))) : null,
+      h3('Chats'), list, ...(models.length ? [h3('Models, 30 days'), orbs(models)] : []),
       el('p', { className: 'hint', textContent: `What this would cost at API prices. A Claude plan is a fixed price.${stat.unknown.length ? ` No price known for ${stat.unknown.join(', ')}.` : ''}` })].filter(Boolean))
   }
   // Parts that did not change stay as they are.
-  const swap = (box, kids) => { const have = [...box.children], html = n => n.outerHTML.replace(/ class="on"/g, ''); if (have.length !== kids.length) return box.replaceChildren(...kids); kids.forEach((k, i) => { if (html(have[i]) !== html(k)) have[i].replaceWith(k) }) }
+  const swap = (box, kids) => { const have = [...box.children], html = n => n.firstElementChild?.dataset?.sig ? n.firstElementChild.dataset.sig : n.outerHTML.replace(/ class="on"/g, ''); if (have.length !== kids.length) return box.replaceChildren(...kids); kids.forEach((k, i) => { if (html(have[i]) !== html(k)) have[i].replaceWith(k) }) }
   const gb = n => `${(n / 2 ** 30).toFixed(n < 10 * 2 ** 30 ? 1 : 0)} GB`
   function drawMachine() {
     const box = $('smach'); if (!box) return
-    const m = mach, pc = (a, b) => b ? a / b * 100 : 0, g = (n, p, s) => el('div', { className: 'hlim' }, el('div', {}, el('span', { textContent: n }), el('b', { textContent: s })), bar(p)), up = m.up / 3600
-    const rows = m.rows.sort((a, b) => b.mem - a.mem)
-    P.fill(box, [h3('System'), el('div', { className: 'hcard slim2' }, g(`CPU, ${m.cores} cores`, m.cpu || 0, m.cpu == null ? '…' : Math.round(m.cpu) + '%'), g('Memory', pc(m.mem.used, m.mem.total), `${gb(m.mem.used)} of ${gb(m.mem.total)}`), m.disk ? g('Disk', pc(m.disk.used, m.disk.total), `${gb(m.disk.used)} of ${gb(m.disk.total)}`) : '', el('div', { className: 'hlim' }, el('small', { textContent: `Load ${m.load.toFixed(1)} · up ${up > 48 ? Math.round(up / 24) + ' days' : Math.round(up) + ' h'}` }))),
-      h3('Running now'), el('div', { className: 'hcard' }, ...rows.map(r => el('div', { className: 'srow' }, el('span', { className: 'ht' }, el('b', { textContent: r.self ? 'Pocket' : name(r.chat) }), el('small', { textContent: r.cpu == null ? '…' : `${r.cpu.toFixed(r.cpu < 10 ? 1 : 0)}% of a core` })), el('b', { className: 'num', textContent: `${Math.round(r.mem / 2 ** 20)} MB` }))))])
+    const m = mach, pc = (a, b) => b ? a / b * 100 : 0, up = m.up / 3600, rows = m.rows.sort((a, b) => b.mem - a.mem), top = Math.max(...rows.map(r => r.mem), 1), dial = (p, n, s) => { const d = el('div', { className: 'stile shp smeter' + (p >= 90 ? ' high' : '') }, ring(p, Math.round(p) + '%'), el('b', { textContent: n }), el('small', { textContent: s })); return d }
+    P.fill(box, [h3('System'), el('div', { className: 'smeters' }, dial(m.cpu || 0, 'CPU', `${m.cores} cores`), dial(pc(m.mem.used, m.mem.total), 'Memory', `${gb(m.mem.used)} of ${gb(m.mem.total)}`), m.disk ? dial(pc(m.disk.used, m.disk.total), 'Disk', `${gb(m.disk.used)} of ${gb(m.disk.total)}`) : ''),
+      el('div', { className: 'gpipe spipe' }, el('span', { className: 'stile shp gl' }, `Load ${m.load.toFixed(1)}`), el('span', { className: 'stile shp gr' }, `Up ${up > 48 ? Math.round(up / 24) + ' days' : Math.round(up) + ' h'}`)),
+      h3('Running now'), group(...rows.map(r => slice(r.self ? 'Pocket' : name(r.chat), r.cpu == null ? '…' : `${r.cpu.toFixed(r.cpu < 10 ? 1 : 0)}% of a core`, `${Math.round(r.mem / 2 ** 20)} MB`, r.mem / top * 100)))])
   }
 
   // ---------- connectors, a page of Settings ----------
@@ -340,8 +400,8 @@ export default function more(P) {
 
   // ---------- moves with the finger: the chat list, and sheets that are pulled down ----------
   // While the finger moves, only these three parts change, once per frame.
-  let af = 0; const parts = [document.querySelector('main'), $('tabs'), $('drawer')], covered = () => root.dataset.style === 'r1ytm' || 'pic' in root.dataset || 'glass' in root.dataset
-  const place = p => { const [a, b, d] = parts, w = p == null ? 0 : d.offsetWidth; a.style.transform = b.style.transform = p == null ? '' : `translate3d(${p * w}px,0,0)`; if (covered()) { d.style.transform = p == null ? '' : `translate3d(${(p - 1) * w}px,0,0)` } else { d.style.transform = p == null ? '' : `translate3d(${(1 - p) * -24}%,0,0)`; d.style.opacity = p == null ? '' : .4 + .6 * p } }
+  let af = 0; const parts = [document.querySelector('main'), $('tabs'), $('drawer')], along = [$('files'), $('ptools')], covered = () => root.dataset.style === 'r1ytm' || 'pic' in root.dataset || 'glass' in root.dataset
+  const place = p => { const [a, b, d] = parts, w = p == null ? 0 : d.offsetWidth; a.style.transform = b.style.transform = p == null ? '' : `translate3d(${p * w}px,0,0)`; for (const n of along) n.style.transform = a.style.transform; if (covered()) { d.style.transform = p == null ? '' : `translate3d(${(p - 1) * w}px,0,0)` } else { d.style.transform = p == null ? '' : `translate3d(${(1 - p) * -24}%,0,0)`; d.style.opacity = p == null ? '' : .4 + .6 * p } }
   const ask = () => { af ||= requestAnimationFrame(() => { af = 0; if (!g?.on) return; if (g.k === 'side') place(g.p); else if (g.k === 'pull') { g.n.style.clipPath = cutAt(g.p); for (const k of g.n.children) k.style.opacity = Math.max(0, 1 - g.p / g.n.offsetHeight * 1.8) } else g.sh.style.transform = `translate3d(0,${g.p}px,0)` }) }
   let g = null; const app = () => root.dataset.style === 'app', W = () => Math.min(innerWidth * .86, 340)
   addEventListener('touchstart', e => {
@@ -349,27 +409,24 @@ export default function more(P) {
     const sh = x.closest?.('dialog[open]'); if (sh) { if (sh.scrollTop <= 0 && !x.closest('input[type=range],.eff,.wheel,textarea,.snav') && (sh.id === 'sheet' || x.closest('.shead'))) g = { k: 'sheet', sh, x: t.clientX, y: t.clientY, t: e.timeStamp }; return }
     if (!full()) return
     // An open panel is pulled down by its top row, or by its list when that is at the start.
-    if (P.filesOn() || view === 'term') { const n = P.filesOn() ? $('files') : $('termv'), roll = x.closest?.('.roll'); if (x.closest?.('.sh,.grab,#ptools') || roll && roll.scrollTop <= 0) g = { k: 'pull', n, roll, x: t.clientX, y: t.clientY, t: e.timeStamp }; return }
-    if (view !== 'chat' && !document.body.classList.contains('side')) return
     const open = document.body.classList.contains('side')
-    // The list that rose from the bottom is pulled down again, by its top or by the list when that is at the start.
-    if (open && document.body.classList.contains('up')) { const d = $('drawer'), l = x.closest?.('#list'); if (d.contains(x) && !(l && l.scrollTop > 0) && !x.closest('input')) g = { k: 'sheet', sh: d, x: t.clientX, y: t.clientY, t: e.timeStamp }; return }
-    if (!open) document.body.classList.remove('up')
-    for (let n = x; n && n !== document.body; n = n.parentElement) if (n.scrollWidth > n.clientWidth + 4 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return
-    if (x.closest?.('#tabs,textarea,input,.eff')) return; g = { k: 'side', open, x: t.clientX, y: t.clientY, t: e.timeStamp }
+    // A row that scrolls sideways, or a control that is dragged, keeps the swipe.
+    const free = () => { for (let n = x; n && n !== document.body; n = n.parentElement) if (n.scrollWidth > n.clientWidth + 4 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return false; return !x.closest?.('#tabs,textarea,input,.eff,.segm,.hs,.tt') }
+    if (!open && (P.filesOn() || view === 'term')) { const n = P.filesOn() ? $('files') : $('termv'), roll = x.closest?.('.roll'), down = !!(x.closest?.('.sh,.grab,#ptools') || roll && roll.scrollTop <= 0), side = free(); if (down || side) g = { k: down ? 'pull' : 'side', side, open, n, roll, x: t.clientX, y: t.clientY, t: e.timeStamp }; return }
+    if (!free()) return; g = { k: 'side', open, x: t.clientX, y: t.clientY, t: e.timeStamp }
   }, { passive: true })
   addEventListener('touchmove', e => {
     if (!g) return; const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y
-    if (!g.on) { const a = Math.abs(dx), b = Math.abs(dy); if (a < 10 && b < 10) return; if (g.k === 'pull' ? dy < 0 || a > b || g.roll?.scrollTop > 0 : g.k === 'side' ? a < b * 1.4 || (g.open ? dx > 0 : dx < 0) : dy < 0 || a > b || g.sh.scrollTop > 0) { g = null; return } g.on = true; if (g.k === 'side') document.body.classList.add('drag') }
+    if (!g.on) { const a = Math.abs(dx), b = Math.abs(dy); if (a < 10 && b < 10) return; if (g.k === 'pull' && g.side && dx > 0 && a > b * 1.4) g.k = 'side'; if (g.k === 'pull' ? dy < 0 || a > b || g.roll?.scrollTop > 0 : g.k === 'side' ? a < b * 1.4 || (g.open ? dx > 0 : dx < 0) : dy < 0 || a > b || g.sh.scrollTop > 0) { g = null; return } g.on = true; if (g.k === 'side') document.body.classList.add('drag') }
     if (g.k === 'pull') { g.p = Math.max(0, Math.min(g.n.offsetHeight - barH(g.n), dy)); ask() }
     else if (g.k === 'side') { g.p = Math.max(0, Math.min(1, (g.open ? 1 : 0) + dx / W())); ask() } else { g.p = Math.max(0, dy); ask() }
-    if (g?.on && (g.k !== 'sheet' || g.sh.id === 'drawer') && e.cancelable) e.preventDefault()          // the browser must not take the swipe over halfway
+    if (g?.on && g.k !== 'sheet' && e.cancelable) e.preventDefault()          // the browser must not take the swipe over halfway
   }, { passive: false })
   const drop = e => {
     if (!g?.on) { g = null; return } const t = e.changedTouches[0], v = (g.k === 'side' ? t.clientX - g.x : t.clientY - g.y) / Math.max(1, e.timeStamp - g.t), s = g; g = null; document.body.classList.remove('drag'); cancelAnimationFrame(af); af = 0; place(null)
     if (s.k === 'pull') { const at = cutAt(s.p); s.n.style.clipPath = ''; if (v > .5 || s.p > s.n.offsetHeight * .3) { if (P.filesOn()) { fromF = at; chat() } else { pulled = at; chat() } } else { panel(s.n, true, at); for (const k of s.n.children) k.style.opacity = '' } }
     else if (s.k === 'side') P.side(Math.abs(v) > .4 ? v > 0 : s.p > .5)
-    else if (v > .5 || s.p > s.sh.offsetHeight * .35) { s.sh.style.transition = 'transform .2s ease-in'; s.sh.style.transform = 'translateY(105%)'; setTimeout(() => { s.sh.id === 'drawer' ? P.side(false) : close(); s.sh.style.transition = s.sh.style.transform = '' }, still() ? 0 : 190) } else { s.sh.style.transition = 'transform .35s var(--spring)'; s.sh.style.transform = ''; setTimeout(() => { s.sh.style.transition = '' }, 360) }
+    else if (v > .5 || s.p > s.sh.offsetHeight * .35) { s.sh.style.transition = 'transform .2s ease-in'; s.sh.style.transform = 'translateY(105%)'; setTimeout(() => { close(); s.sh.style.transition = s.sh.style.transform = '' }, still() ? 0 : 190) } else { s.sh.style.transition = 'transform .35s var(--spring)'; s.sh.style.transform = ''; setTimeout(() => { s.sh.style.transition = '' }, 360) }
   }
   addEventListener('touchend', drop, { passive: true }); addEventListener('touchcancel', drop, { passive: true })
 

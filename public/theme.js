@@ -116,6 +116,23 @@
 
   // ---------- background: one fixed layer behind the page, for the r1ytm style ----------
   let layer, pic, dim, imgUrl = '', imgRun = 0
+  // The colours of the picture, for the projects in the chat list: its pixels in groups of the same colour, the vivid ones first,
+  // and each one unlike the one before it. In OKLab, where equal steps look equal. They are kept, so that a page that opens has them at once.
+  async function readTints(url) {
+    const im = new Image(); im.src = url; await im.decode(); const c = document.createElement('canvas'), w = c.width = 56, h = c.height = Math.max(8, Math.min(120, Math.round(56 * im.naturalHeight / im.naturalWidth) || 56)), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, w, h)
+    const d = x.getImageData(0, 0, w, h).data, lin = v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4, px = [], far = (a, b) => ((a[0] - b[0]) * .6) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2
+    for (let i = 0; i < d.length; i += 4) { if (d[i + 3] < 128) continue; const R = lin(d[i]), G = lin(d[i + 1]), B = lin(d[i + 2]), l = Math.cbrt(.4122 * R + .5363 * G + .0815 * B), m = Math.cbrt(.2119 * R + .6807 * G + .1074 * B), s = Math.cbrt(.0883 * R + .2817 * G + .63 * B); px.push([.2105 * l + .7936 * m - .0041 * s, 1.978 * l - 2.4286 * m + .4506 * s, .0259 * l + .7828 * m - .8087 * s]) }
+    if (!px.length) return []
+    const near = (p, l) => { let k = 0, b = 9; l.forEach((q, i) => { const e = far(p, q); if (e < b) { b = e; k = i } }); return [k, b] }, vivid = p => Math.hypot(p[1], p[2]); let mid = [px.reduce((a, p) => vivid(p) > vivid(a) ? p : a)]
+    while (mid.length < 12) mid.push(px.reduce((a, p) => { const e = near(p, mid)[1]; return e > a[1] ? [p, e] : a }, [px[0], -1])[0])
+    let size = []; for (let n = 0; n < 8; n++) { const sum = mid.map(() => [0, 0, 0, 0]); for (const p of px) { const s = sum[near(p, mid)[0]]; s[0] += p[0]; s[1] += p[1]; s[2] += p[2]; s[3]++ } mid = mid.map((q, i) => sum[i][3] ? sum[i].slice(0, 3).map(v => v / sum[i][3]) : q); size = sum.map(s => s[3] / px.length) }
+    let l = mid.map((p, i) => ({ p, s: Math.sqrt(size[i]) * (.012 + vivid(p)) })).filter((t, i) => size[i] > .003 && t.p[0] > .13).sort((a, b) => b.s - a.s), keep = []
+    for (const t of l) if (keep.length < 8 && keep.every(k => far(k.p, t.p) > .0011)) keep.push(t)
+    const out = []; while (keep.length) { const last = out.at(-1), k = last ? keep.reduce((a, t) => far(t.p, last.p) * (.02 + t.s) > far(a.p, last.p) * (.02 + a.s) ? t : a) : keep[0]; out.push(k); keep = keep.filter(t => t !== k) }
+    return out.map(({ p }) => ({ l: +Math.max(.46, Math.min(.76, p[0])).toFixed(3), c: +Math.max(.035, Math.min(.16, vivid(p) * 1.35)).toFixed(3), h: Math.round((Math.atan2(p[2], p[1]) * 180 / Math.PI + 360) % 360) }))
+  }
+  let tintsOf = ''
+  const pickTints = async url => { if (tintsOf === url) return; tintsOf = url; try { const t = await readTints(url); if (tintsOf !== url) return; const old = JSON.stringify(LOOK.tints); put('bgTints', t); LOOK.tints = t; if (JSON.stringify(t) !== old) dispatchEvent(new Event('pocket-tints')) } catch {} }
   async function applyBg(p) {
     if (!document.body) return addEventListener('DOMContentLoaded', () => applyBg(palette()), { once: true })
     if (!layer) { layer = document.createElement('div'); layer.id = 'bg'; pic = document.createElement('i'); dim = document.createElement('i'); dim.className = 'dim'; layer.append(pic, dim); document.body.prepend(layer) }
@@ -129,7 +146,7 @@
     if (b.kind === 'color') layer.style.background = b.color; else layer.style.background = ''
     if (b.kind !== 'image') { pic.style.backgroundImage = g.length ? [[12, 8, 60, 50], [95, 30, 55, 50], [70, 105, 60, 45], [5, 95, 45, 40]].slice(0, g.length).map(([x, y, w, h], i) => `radial-gradient(${w}vmax ${h}vmax at ${x}% ${y}%,${g[i]},transparent 70%)`).join(',') : 'none'; return }
     if (!imgUrl) { let blob; try { blob = await idb.get('bg-image') } catch {} if (run !== imgRun) return; if (!blob) { pic.style.backgroundImage = 'none'; return } imgUrl = URL.createObjectURL(blob) }
-    pic.style.backgroundImage = `url("${imgUrl}")`
+    pic.style.backgroundImage = `url("${imgUrl}")`; pickTints(imgUrl)
   }
   async function setImage(file) {
     const u = URL.createObjectURL(file), im = new Image(); im.src = u
@@ -166,10 +183,11 @@
     const pic = p.app && (get('bg', {}).kind || 'theme') !== 'theme'; if (pic) r.dataset.pic = ''; else delete r.dataset.pic
     if (frost) r.dataset.glass = ''; else delete r.dataset.glass
     if (p.glass || pic) applyBg(p)
+    if (window.LOOK?.tints && !((p.glass || pic) && get('bg', {}).kind === 'image')) { tintsOf = ''; LOOK.tints = null; dispatchEvent(new Event('pocket-tints')) }
     tell()
   }
   window.still = () => { const m = get('motion', 'auto'); return m === 'off' || m === 'auto' && less.matches }
-  window.LOOK = { SIZES, COLOURS, GLASS, BG, GOOGLE, GOOGLE_CODE, status, palette, hsl, onIt, setFont, setImage, idb }
+  window.LOOK = { SIZES, COLOURS, GLASS, BG, GOOGLE, GOOGLE_CODE, status, palette, hsl, onIt, setFont, setImage, idb, tints: (get('bg', {}).kind === 'image' && get('style', 'app') !== 'claude') ? get('bgTints', null) : null }
   sys.addEventListener('change', window.applyTheme); less.addEventListener('change', window.applyTheme); window.applyTheme()
 })()
 // The page stays out of sight until it is complete, but never longer than this.

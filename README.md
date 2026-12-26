@@ -14,12 +14,17 @@ files and chat history.
 - **A home page** with chats that need an answer, chats at work, plan usage, and recent chats and folders.
 - **The controls you expect:** models, thinking effort, permission modes, slash commands, photos and files,
   rewind, bookmarks, search and export.
+- **Chats by project:** Pocket finds the project from the files a chat works on. You can move a chat, and give a project its own
+  name and colour. With a background picture, projects take their colours from it. Chats at work stand above the projects.
 - **Pictures in replies:** Claude can show pictures from your machine in the chat. Tap one to open it.
 - **Tasks and agents:** watch progress, transcripts and command output, and stop them.
 - **A file browser:** upload, download, rename, cut, copy, paste, delete (to the trash, with undo), and change the working folder.
 - **A terminal** that keeps running when you close the page. Typing shows at once, even when the server is slow or far away.
   Open several and swipe between them.
 - **Stats:** what your chats would cost at API prices, per day, chat and model, and what the machine is doing.
+- **Git:** in Stats, the repositories you work in: branch, last commit, changed files, and what is left to push or pull.
+- **Speak your message:** the microphone turns speech into text in the message bar. The browser does this, and it may send
+  the sound to its maker, such as Google or Apple. Browsers without it, such as Firefox, show no microphone.
 - **Connectors:** see, add, sign in to and remove MCP servers.
 - **Notifications** when a chat finishes or needs you.
 - **Your look:** a modern design, a classic one and a glass one, light, dark and OLED, colour themes, fonts, backgrounds and sizes.
@@ -107,6 +112,8 @@ Pocket's own data (notification keys, unread marks, bookmarks, uploads, cached f
 |---|---|
 | `server.mjs` | Starts Claude Code through the Claude Agent SDK and serves a websocket |
 | `extras.mjs` | Files, rewind, usage, MCP, rules, memory, search |
+| `projects.mjs` | Finds the project of each chat |
+| `git.mjs` | Reads the state of your repositories. It changes nothing |
 | `push.mjs`, `public/sw.js` | Notifications |
 | `gfont.mjs` | Fetches Google fonts on the server, so the page loads nothing from other sites |
 | `term.mjs`, `ptyrun.py`, `public/term.*` | The terminal |

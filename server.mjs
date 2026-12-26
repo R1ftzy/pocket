@@ -12,6 +12,7 @@ import * as push from './push.mjs'
 import { serveFont } from './gfont.mjs'
 import { makeRpc, download, saved, save, receive } from './extras.mjs'
 import { terms } from './term.mjs'
+import { projects } from './projects.mjs'
 import { query, listSessions, getSessionInfo, getSessionMessages, renameSession } from '@anthropic-ai/claude-agent-sdk'
 
 const PORT = Number(process.env.PORT || 8123)
@@ -442,6 +443,7 @@ setInterval(() => {
 }, 60e3).unref()
 
 // ---------- websocket API ----------
+const project = projects({ HOME, CONFIG, file: path.join(process.env.POCKET_STATE || path.join(HOME, '.local/state/pocket'), 'projects.json'), changed: () => pushList() })
 async function sessionList() {
   const other = openElsewhere()
   const rows = (await listSessions({ limit: 150 })).filter(s => s.cwd && !s.cwd.startsWith('/tmp/'))
@@ -450,7 +452,8 @@ async function sessionList() {
   for (const l of lives.values()) if (!seen.has(l.id)) list.unshift({ id: l.id, title: l.items.find(i => i.k === 'user')?.text.slice(0, 80) || 'New chat', cwd: l.cwd, at: l.touched })
   return list.map(s => {
     const l = lives.get(s.id), o = other.get(s.id)
-    return { ...s, unread: !!saved.unread[s.id], busy: l ? l.busy : !!o?.busy, jobs: l ? l.running : 0, asks: l ? l.asks.size : o?.waiting ? 1 : 0, where: o?.where }
+    const p = saved.project[s.id] ?? project.name(s)
+    return { ...s, project: p, look: Object.hasOwn(saved.look, p) ? saved.look[p] : {}, moved: s.id in saved.project, unread: !!saved.unread[s.id], busy: l ? l.busy : !!o?.busy, jobs: l ? l.running : 0, asks: l ? l.asks.size : o?.waiting ? 1 : 0, where: o?.where }
   })
 }
 let listTimer

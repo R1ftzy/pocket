@@ -17,7 +17,7 @@ function morph(old, now) {
   const clawd = old.classList.contains('clawd'); if (clawd && old.getAttribute('class') === now.getAttribute('class')) return
   for (const { name } of [...old.attributes]) if (!now.hasAttribute(name)) old.removeAttribute(name)
   for (const { name, value } of now.attributes) if (old.getAttribute(name) !== value) name === 'style' ? old.style.cssText = value : old.setAttribute(name, value)
-  for (const k of ['onclick', 'oncontextmenu', 'onpointerenter']) old[k] = now[k]
+  for (const k of ['onclick', 'oncontextmenu', 'onpointerenter', 'edit']) old[k] = now[k]
   fill(old, [...now.childNodes])
 }
 function fill(box, kids) {
@@ -401,19 +401,89 @@ function question(a) {
 }
 
 // ---------- chat list ----------
+// By project: the chats of one project together, the one you used last on top. The server finds the project of each chat.
+// Colours are given out in turn, and kept: projects next to each other never look the same.
+const seat = p => { const l = store.get('projSeats', []); let i = l.indexOf(p); if (i < 0) { i = l.push(p) - 1; store.set('projSeats', l) } return i }
+// A Material shape with something in it. Only the shape turns or changes into another one; what is in it stays upright.
+const shape = (name, inside, cls = '') => { const n = el('i', { className: 'm3 ' + cls }, el('span', {}, ...[inside].flat())); n.style.setProperty('--m', `var(--m-${name})`); return n }
+// The name and colour you gave a project, or its folder's name and a colour in turn.
+const called = s => s.look?.name || s.project, tint = (p, look) => {
+  const i = p ? seat(p) : 0, W = LOOK.tints; if (!W?.length || look?.hue != null) return { h: look?.hue ?? Math.round(12 + i * 137.5) % 360, ...(W?.length ? { pa: .32 } : {}) }
+  // With a picture behind the page: its colours in turn, and when they run out the same ones lighter, then darker.
+  const t = W[i % W.length]; return { h: t.h, c: t.c, l: Math.max(.38, Math.min(.86, t.l + [0, .14, -.14][Math.floor(i / W.length) % 3])), pa: .42 }
+}
+const wear = (n, t) => { for (const k in t) n.style.setProperty('--' + k, t[k]) }
+addEventListener('pocket-tints', () => drawList())
+const byProject = () => store.get('byProject', true)
+let listBy = null, born = null, bornAt = 0, bornT = 0; const allOf = new Set()
+// The chats of a project you just opened drop in one after the other; what is under them moves out of the way.
+const drops = (p, from = 0) => { born = p; bornAt = from; clearTimeout(bornT); bornT = setTimeout(() => { born = null; drawList() }, 900) }
+// A list that gets shorter: its button stays under the finger, whatever went away above it.
+const hold = (box, find, draw) => { const y = find()?.getBoundingClientRect().top; draw(); const n = find(); if (n && y != null) box.scrollTop += (n.getBoundingClientRect().top - y) / (n.getBoundingClientRect().width / n.offsetWidth || 1) }
+function moved(draw) {
+  const box = $('list'), at = () => new Map([...box.querySelectorAll(':scope>[data-id]')].map(n => [n.dataset.id, { n, x: n.offsetLeft, y: n.offsetTop - box.scrollTop, w: n.offsetWidth }])), was = at(); draw(); if (still()) return
+  for (const [k, { n, x, y, w }] of at()) {
+    const o = was.get(k); if (!o || Math.abs(o.y - y) > 1600) continue; const f = {}, t = {}; if (o.x !== x || o.y !== y) { f.translate = `${o.x - x}px ${o.y - y}px`; t.translate = '0 0' }
+    // A tile that becomes the head of its project grows to it, and the other way round.
+    if (o.w !== w) { f.width = o.w + 'px'; t.width = w + 'px' }; if (Object.keys(f).length) n.animate([f, t], { duration: 420, easing: 'cubic-bezier(.32,.72,0,1)' })
+  }
+}
+function row(s, small, plain) {
+  const b = el('button', { className: 'row1' + (s.unread ? ' un' : ''), onclick: () => { side(false); openChat(s.id) } }, el('div', { className: 't' }, el('span', { textContent: s.title }), !plain && (s.asks || s.busy || s.jobs || s.unread) ? el('i', { textContent: s.asks ? 'Waiting' : s.busy || s.jobs ? 'Working' : 'New' }) : null), el('small', { textContent: small + (s.where ? ` · open in ${s.where}` : '') }))
+  if (s.id === id) b.setAttribute('aria-current', 'true')
+  const dots = el('button', { className: 'ic', onclick: () => chatSheet(s) }, icon('M5 12h.01M12 12h.01M19 12h.01')); dots.setAttribute('aria-label', 'Options for ' + s.title)
+  return idOf(s.id, 'div', { className: 'r' }, b, dots)
+}
+function grouped(l) {
+  const out = [], by = new Map(), need = l.filter(s => s.asks), work = l.filter(s => !s.asks && (s.busy || s.jobs)), open = store.get('projOpen', {})
+  // One block: the head, then its chats as slices of it.
+  const block = (key, p, name, all, rows, on, tap, more) => {
+    const top = key === 'need' || key === 'work', fresh = all.filter(s => s.unread).length, k = tint(p, all[0].look), grey = !p || k.h < 0, edit = p && all[0].look ? () => projectSheet(p) : null, drop = born === p || born === true
+    const h = idOf(key, 'div', { className: 'ph' + (grey ? ' none' : '') + (top ? ' ' + key : '') + (on ? ' on' : '') + (born === true ? ' in' : '') }, tap ? el('button', { className: 'phit', onclick: () => { if (!pressed) tap() }, ariaLabel: `${name}, ${all.length} chat${all.length > 1 ? 's' : ''}`, ariaExpanded: String(on) }) : null,
+      el('span', { className: 'pname' }, el('b', {}, ...name.split(/(?<=[-_.])/).flatMap((w, i) => i ? [el('wbr'), w] : [w])), el('small', { textContent: [`${all.length} chat${all.length > 1 ? 's' : ''}`, top ? '' : ago(Math.max(...all.map(s => s.at)))].filter(Boolean).join(' · ') })), fresh && !on ? shape('sunny', String(fresh), 'new') : null, on && edit ? el('button', { className: 'ic', onclick: edit, ariaLabel: `Name and colour of ${name}` }, icon('M5 12h.01M12 12h.01M19 12h.01')) : null, tap ? el('span', { className: 'pgo' }, icon('M7 10l5 5 5-5')) : null)
+    wear(h, k); h.style.setProperty('--n', out.filter(n => n.classList.contains('ph')).length); h.edit = edit; out.push(h); if (!on) return
+    const kids = [...rows, more].filter(Boolean); kids.forEach((n, i) => { n.classList.add('pj'); if (grey) n.classList.add('none'); else wear(n, k); if (top) n.classList.add(key); n.style.setProperty('--n', Math.max(0, i - bornAt)); if (drop && i >= bornAt) n.classList.add('in'); if (i === kids.length - 1) n.classList.add('end') }); out.push(...kids)
+  }
+  if (need.length) block('need', '', 'Needs you', need, need.map(s => row(s, called(s) || short(s.cwd), true)), true)
+  // Chats at work stand on their own, above the projects, and are always in view.
+  if (work.length) block('work', '', 'Working', work, work.map(s => row(s, called(s) || short(s.cwd), true)), true)
+  // A chat that waits or works still keeps the place of its project.
+  for (const s of l) { if (!by.has(s.project)) by.set(s.project, []); if (!s.asks && !s.busy && !s.jobs) by.get(s.project).push(s) }
+  ;[...by].filter(x => x[1].length).sort((a, b) => !a[0] - !b[0]).forEach(([p, all]) => {
+    // A project is a tile until you open it, or when this chat is in it.
+    const on = open[p] ?? all.some(s => s.id === id)
+    // Never a button for one hidden chat: it would take the same room as the chat.
+    const n = allOf.has(p) || all.length < 5 ? all.length : 3, pick = n => all.filter((s, i) => i < n || s.id === id || s.unread), shown = on ? pick(n) : [], less = on && shown.length === all.length && all.length > 4 && pick(3).length < all.length, key = 'm:' + p
+    block('p:' + p, p, called(all[0]) || 'Other chats', all, shown.map(s => row(s, ago(s.at))), on, () => { store.set('projOpen', { ...store.get('projOpen', {}), [p]: !on }); allOf.delete(p); if (!on) drops(p); moved(drawList) },
+      on && shown.length < all.length ? idOf(key, 'button', { className: 'pmore', textContent: `Show ${all.length - shown.length} more`, onclick: () => { allOf.add(p); drops(p, shown.length); moved(drawList) } })
+        : less ? idOf(key, 'button', { className: 'pmore', textContent: 'Show less', onclick: () => { allOf.delete(p); const l = $('list'); moved(() => hold(l, () => [...l.children].find(x => x.dataset.id === key), drawList)) } }) : null)
+  })
+  return out
+}
+// Hold a project to change its name and colour.
+let pressed = false, pressT = 0
+$('list').addEventListener('pointerdown', e => { pressed = false; clearTimeout(pressT); const h = e.target.closest?.('.ph'); if (!h?.edit || e.target.closest('.ic') || e.button) return; const x = e.clientX, y = e.clientY, edit = h.edit; pressT = setTimeout(() => { pressed = true; buzz(20); edit() }, 460); const off = m => { if (m.type === 'pointermove' && Math.hypot(m.clientX - x, m.clientY - y) < 9) return; clearTimeout(pressT); for (const t of ['pointermove', 'pointerup', 'pointercancel']) removeEventListener(t, off) }; for (const t of ['pointermove', 'pointerup', 'pointercancel']) addEventListener(t, off) })
+$('list').addEventListener('contextmenu', e => { const h = e.target.closest?.('.ph'); if (!h?.edit) return; e.preventDefault(); if (e.pointerType !== 'touch' && !pressed) h.edit() })
+function projectSheet(p) {
+  const look = list.find(s => s.project === p)?.look || {}, auto = tint(p), inp = el('input', { value: look.name || p, maxLength: 60, placeholder: p }); let hue = look.hue ?? null; inp.setAttribute('aria-label', 'Project name')
+  const one = (h, n) => { const b = el('button', { onclick: () => { hue = h; draw(); buzz(10) }, ariaLabel: n }, shape('cookie9', h === null ? 'A' : '')); b.h = h; wear(b, h === null ? auto : { h }); if (h === -1) b.className = 'grey'; return b }, box = el('div', { className: 'phues' }, one(null, 'Automatic'), ...['Red', 'Orange', 'Amber', 'Lime', 'Green', 'Teal', 'Cyan', 'Blue', 'Indigo', 'Violet', 'Purple', 'Pink'].map((n, i) => one((i * 30 + 20) % 360, n)), one(-1, 'Grey'))
+  const draw = () => { for (const b of box.children) b.setAttribute('aria-pressed', b.h === hue) }; draw(); box.setAttribute('role', 'group'); box.setAttribute('aria-label', 'Colour')
+  const send = async (name, hue) => { if (name !== p && list.some(s => s.project && s.project !== p && [s.project, called(s)].includes(name))) return toast('Another project has that name'); close(); try { await req('projectLook', { project: p, name, hue }) } catch (e) { toast(e.message) } }
+  sheet('Project', inp, box, btn('pri', 'Save', () => send(inp.value.trim() || p, hue)), look.name || look.hue != null ? btn('sec', 'Back to automatic', () => send(p, null)) : null)
+}
 function drawList() {
+  const known = list.some(s => s.project); if (known && !listBy) { listBy = el('div', { id: 'listby' }, segment('Sort chats', [[true, 'Projects'], [false, 'Recent']], byProject, v => { store.set('byProject', v); $('list').scrollTop = 0; if (v) drops(true); drawList() })); $('list').before(listBy) }
   const f = $('search').value.trim().toLowerCase(), box = $('list'), top = box.scrollTop; let day = ''
   const out = el('div')
-  const now = new Date().setHours(0, 0, 0, 0)
+  const now = new Date().setHours(0, 0, 0, 0), tidy = known && !f && !showOld && byProject(); if (listBy) listBy.hidden = !!f || showOld; box.classList.toggle('tidy', tidy)
+  if (tidy) out.append(...grouped(list.filter(s => !s.archived).sort((a, b) => b.at - a.at)))
   for (const s of [...list].sort((a, b) => (b.asks > 0) - (a.asks > 0) || b.at - a.at)) {
-    if (f && !(s.title + ' ' + s.cwd).toLowerCase().includes(f) && !inText?.has(s.id)) continue
+    if (tidy) break
+    if (f && !(s.title + ' ' + s.cwd + ' ' + (s.project || '') + ' ' + (called(s) || '')).toLowerCase().includes(f) && !inText?.has(s.id)) continue
     if (!f && !!s.archived !== showOld) continue
     const d = s.asks ? 'Needs you' : s.at >= now ? 'Today' : s.at >= now - 864e5 ? 'Yesterday' : s.at >= now - 7 * 864e5 ? 'Past week' : 'Older'
     if (d !== day) out.append(el('h3', { textContent: day = d }))
-    const b = el('button', { className: 'row1' + (s.unread ? ' un' : ''), onclick: () => { side(false); openChat(s.id) } }, el('div', { className: 't' }, el('span', { textContent: s.title }), s.asks || s.busy || s.jobs || s.unread ? el('i', { textContent: s.asks ? 'Waiting' : s.busy || s.jobs ? 'Working' : 'New' }) : null), el('small', { textContent: short(s.cwd) + (s.where ? ` · open in ${s.where}` : '') }))
-    if (s.id === id) b.setAttribute('aria-current', 'true')
-    const dots = el('button', { className: 'ic', onclick: () => chatSheet(s) }, icon('M5 12h.01M12 12h.01M19 12h.01')); dots.setAttribute('aria-label', 'Options for ' + s.title)
-    out.append(idOf(s.id, 'div', { className: 'r' }, b, dots))
+    out.append(row(s, called(s) || short(s.cwd)))
   }
   if (!f) { const n = list.filter(s => s.archived).length; if (n || showOld) out.append(el('button', { className: 'more', textContent: showOld ? 'Back to current chats' : `Archived (${n})`, onclick: () => { showOld = !showOld; drawList() } })) }
   if (!out.children.length) out.append(el('h3', { textContent: f ? 'No chats match' : 'No chats yet' }))
@@ -437,8 +507,7 @@ addEventListener('resize', () => room()); addEventListener('pocket-look', () => 
 function fold(o, focus = true) { if (!o && window.tuck) { keepList = true; window.tuck = false } store.set('slim', o); document.documentElement.classList.toggle('slim', o); if (o) document.body.classList.remove('side'); else tx({ t: 'list' }); if (focus) $(o ? 'menu' : 'fold').focus({ preventScroll: true }) }
 $('fold').onclick = () => fold(true)
 addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b' && roomy.matches && !document.querySelector('dialog[open]')) { e.preventDefault(); fold(!document.documentElement.classList.contains('slim'), false) } })
-// From the button the chat list rises from the bottom; a swipe from the edge still brings it from the side.
-$('menu').onclick = () => { if (roomy.matches) return fold(false); if (!document.body.classList.contains('side')) { const d = $('drawer'); d.style.transition = 'none'; document.body.classList.add('up'); void d.offsetWidth; d.style.transition = '' } side(true) }; $('scrim').onclick = () => { side(false); if (!wide.matches) showFiles(false) }
+$('menu').onclick = () => roomy.matches ? fold(false) : side(true); $('scrim').onclick = () => { const over = document.documentElement.classList.contains('mob') && document.body.classList.contains('side'); side(false); if (!wide.matches && !over) showFiles(false) }
 
 function reset() { jobs = []; drawJobs();  shownChat = null; picked = false;  store.set('draft.' + (id || 'new'), $('text').value); asks = []; commands = []; tools.clear(); partial = null; st = {}; where = null; loaded = 0; stick = true; pics = []; files = []; marks = []; $('cards').replaceChildren(); $('live').replaceChildren(); drawPics() }
 function openChat(to, push = true) {
@@ -690,20 +759,32 @@ $('bell').onclick = () => settings('alerts')
 const h3 = t => el('h3', { textContent: t })
 const card = (...k) => el('div', { className: 'card' }, ...k.filter(Boolean))
 const line = (t, d, ...c) => el('div', { className: 'line' }, el('span', { className: 'lbl' }, t, d ? el('small', { textContent: d }) : null), ...c.filter(Boolean))
+// While a highlight slides, the page under it is not drawn anew: that would start the movement again. See redraw.
+const SEGS = new Map(); let slideEnd = 0, redrawT = 0
 function segment(name, options, get, set) {
   let slid = false, from = null
-  const n = options.length, bs = options.map(([v, t]) => el('button', { textContent: t, onclick: () => { if (slid) { slid = false; return } set(v); draw(v) } })), d = el('div', { className: 'segm' }, ...bs); d.style.setProperty('--n', n); d.setAttribute('role', 'group'); d.setAttribute('aria-label', name)
+  const n = options.length, bs = options.map(([v, t]) => el('button', { textContent: t, onclick: () => { if (slid) { slid = false; return } slideEnd = performance.now() + 380; draw(v); set(v) } })), d = el('div', { className: 'segm' }, ...bs); d.style.setProperty('--n', n); d.setAttribute('role', 'group'); d.setAttribute('aria-label', name)
   const mark = i => bs.forEach((b, k) => b.setAttribute('aria-pressed', k === i))
-  const draw = (v = get()) => { const i = Math.max(0, options.findIndex(o => o[0] === v)); d.style.setProperty('--i', i); mark(i) }
+  // --i is where the highlight stands, counted in choices; --x and --w are the same place in pixels, for a row whose choices are as wide as their words.
+  let now = 0, first = true; const place = (p = now) => { now = p; d.style.setProperty('--i', p); const a = bs[Math.floor(p)], b = bs[Math.ceil(p)], f = p % 1; if (!a.offsetWidth) return; d.style.setProperty('--x', a.offsetLeft + (b.offsetLeft - a.offsetLeft) * f + 'px'); d.style.setProperty('--w', a.offsetWidth + (b.offsetWidth - a.offsetWidth) * f + 'px') }
+  // A choice can draw the page anew. Then the highlight starts where the old one stood and slides from there.
+  const old = SEGS.get(name), from1 = old?.d.isConnected ? old.at() : null
+  // Where the highlight is on the screen at this moment, also halfway through a slide.
+  SEGS.set(name, { d, at: () => { if (first) return from1 ?? now; const x = new DOMMatrix(getComputedStyle(d, '::before').transform).e, l = bs.map(b => b.offsetLeft - bs[0].offsetLeft); let i = 0; while (i < n - 2 && x > l[i + 1]) i++; return Math.max(0, Math.min(n - 1, i + (x - l[i]) / (l[i + 1] - l[i] || 1))) } })
+  const sized = new ResizeObserver(() => {
+    if (!first) return place(); first = false; const to = now, move = from1 != null && Math.abs(from1 - to) > .02; d.classList.add('drag'); place(move ? from1 : to); void d.offsetWidth
+    requestAnimationFrame(() => { d.classList.add('placed'); d.classList.remove('drag'); void d.offsetWidth; if (move) place(to) })
+  }); for (const b of bs) sized.observe(b)
+  const draw = (v = get()) => { const i = Math.max(0, options.findIndex(o => o[0] === v)); place(i); mark(i) }
   // The highlight can also be dragged. It follows the finger, clicks at each choice, and counts when you let go.
   const notch = ratchet(18), at = () => Math.max(0, bs.findIndex(b => b.getAttribute('aria-pressed') === 'true'))
   d.addEventListener('pointerdown', e => { if (e.button) return; slid = false; from = { x: e.clientX, i: at(), k: at(), on: false }; notch(null) })
   d.addEventListener('pointermove', e => {
     if (!from) return; const w = d.getBoundingClientRect().width / n, dx = e.clientX - from.x
     if (!from.on) { if (Math.abs(dx) < 7) return; from.on = true; d.setPointerCapture(e.pointerId); d.classList.add('drag') }
-    const p = Math.max(0, Math.min(n - 1, from.i + dx / w)), k = Math.round(p); d.style.setProperty('--i', p); if (k !== from.k) { from.k = k; mark(k); buzz(SNAP) } notch(p / (n - 1))
+    const p = Math.max(0, Math.min(n - 1, from.i + dx / w)), k = Math.round(p); place(p); if (k !== from.k) { from.k = k; mark(k); buzz(SNAP) } notch(p / (n - 1))
   })
-  const end = ok => { if (!from) return; const f = from; from = null; if (!f.on) return; d.classList.remove('drag'); slid = true; setTimeout(() => { slid = false }, 60); const k = ok ? f.k : f.i; d.style.setProperty('--i', k); mark(k); if (k !== f.i) set(options[k][0]) }
+  const end = ok => { if (!from) return; const f = from; from = null; if (!f.on) return; d.classList.remove('drag'); slid = true; setTimeout(() => { slid = false }, 60); const k = ok ? f.k : f.i; place(k); mark(k); slideEnd = performance.now() + 380; if (k !== f.i) set(options[k][0]) }
   d.addEventListener('pointerup', () => end(true)); d.addEventListener('pointercancel', () => end(false))
   draw(); return d
 }
@@ -1171,7 +1252,7 @@ $('set').addEventListener('close', () => { for (const n of document.querySelecto
   S.addEventListener('pointermove', e => { if (!g) return; const d = Math.max(0, e.clientY - g.y); g.v = (d - g.d) / Math.max(1, e.timeStamp - g.t); g.d = d; g.t = e.timeStamp; S.style.transform = `translateY(${d}px)` })
   S.addEventListener('pointerup', end); S.addEventListener('pointercancel', end) }
 let setPage = 'quick', pageT = 0
-function redraw() { if (!$('set').open || $('setin').querySelector('.picking:not(.done)')) return; const mixed = $('setin').querySelector('.corner.done'); if ($('set').classList.contains('cc') !== inCc()) frame(); drawPage(true); if (mixed) $('setin').querySelector('.corner')?.reform?.(mixed) }
+function redraw() { clearTimeout(redrawT); const wait = slideEnd - performance.now(); if (wait > 0) { redrawT = setTimeout(redraw, wait); return } if (!$('set').open || $('setin').querySelector('.picking:not(.done)')) return; const mixed = $('setin').querySelector('.corner.done'); if ($('set').classList.contains('cc') !== inCc()) frame(); drawPage(true); if (mixed) $('setin').querySelector('.corner')?.reform?.(mixed) }
 narrow.addEventListener('change', redraw)
 function drawPage(keep) {
   const pane = $('setin').querySelector('.pane'), y = pane.scrollTop, [k, n, f] = PAGES.find(p => p[0] === setPage)
@@ -1263,12 +1344,32 @@ $('sug').onclick = () => put(st.suggestion)
 function go(m) { if (pending) return; m.n = ++n; pending = { n, m }; if (!tx(m)) failSend('Not connected. Your message is still here.'); paint() }
 $('send').onclick = () => {
   const text = [T.value.trim(), ...files.map(f => `@"${f.path}"`)].filter(Boolean).join('\n'); if (!text && !pics.length) return
+  if (ear) deaf()
   if (!$('cmds').hidden) flow(() => { $('cmds').hidden = true })
   if (panel === 'bar') close()
   if (/^\/export(\s|$)/.test(text) && !pics.length) { if (!id) return toast('Nothing to export yet'); T.value = ''; grow(); store.set('draft.' + id, ''); paint(); return exportChat() }          // Claude Code offers it only in its own interface
   inUse = false; buzz(16); go({ t: 'send', id, cwd, text, mode, model, effort, fast, think, images: pics.map(({ type, data }) => ({ type, data })) })
 }
 $('stop').onclick = () => tx({ t: 'stop', id })
+// ---------- speaking ----------
+// The browser turns speech into text and puts it in the message bar. Nothing is sent until you press Send.
+const Hear = window.SpeechRecognition || window.webkitSpeechRecognition; let ear = null
+const deaf = () => { const e = ear; ear = null; $('mic').setAttribute('aria-pressed', 'false'); $('mic').setAttribute('aria-label', 'Speak your message'); try { e?.abort() } catch {} }
+const NOHEAR = { 'not-allowed': 'Allow the microphone for this site in the browser', 'service-not-allowed': 'Speech is not available here. Use the microphone on your keyboard', 'audio-capture': 'No microphone was found', network: 'The speech service could not be reached', 'language-not-supported': 'The browser cannot understand this language' }
+$('mic').hidden = !Hear
+$('mic').onpointerdown = e => e.preventDefault()          // the keyboard stays as it is
+$('mic').onclick = () => {
+  if (ear) { const e = ear; e.done = true; try { e.stop() } catch { deaf() } return }
+  if (!store.get('sttTold', false)) { store.set('sttTold', true); toast('Your browser makes text from your voice. It may send the sound to its maker, such as Google or Apple') }
+  const e = ear = new Hear(), chat = id, before = T.value, gap = before && !/\s$/.test(before) ? ' ' : ''; let put1 = before
+  // Chrome on Android repeats itself when it listens on and on, so there it stops at the end of a phrase.
+  e.continuous = !/Android/.test(navigator.userAgent); e.interimResults = true; e.lang = store.get('sttLang', '') || navigator.language
+  e.onresult = r => { if (ear !== e) return; if (id !== chat || T.value !== put1) return deaf(); T.value = put1 = before + gap + [...r.results].map(x => x[0].transcript.trim()).filter(Boolean).join(' '); T.oninput(); T.scrollTop = T.scrollHeight }
+  e.onerror = x => { if (ear !== e) return; deaf(); if (x.error !== 'aborted' && x.error !== 'no-speech') toast(NOHEAR[x.error] || 'Speech stopped: ' + x.error); else if (x.error === 'no-speech') toast('Nothing was heard') }
+  e.onend = () => { if (ear === e) deaf() }
+  try { e.start(); buzz(16); $('mic').setAttribute('aria-pressed', 'true'); $('mic').setAttribute('aria-label', 'Stop listening') } catch { deaf(); toast('Speech could not start') }
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && ear) deaf() })
 // In the Modern design on a phone the bar is one line until you use it.
 const small = matchMedia('(max-width:999px)'); let inUse = false
 function slim() { const on = M?.full() && !inUse && !T.value && !pics.length && !files.length && panel !== 'bar' && $('cmds').hidden; if (on !== $('box').classList.contains('slim')) flow(() => $('box').classList.toggle('slim', !!on)) }
@@ -1559,8 +1660,9 @@ function addRule() {
 }
 function chatSheet(s) {
   const inp = el('input', { value: s.title }); inp.setAttribute('aria-label', 'Chat name'); const call = (n, a) => req(n, { id: s.id, ...a }).catch(e => toast(e.message))
+  const move = () => { const names = [...new Map(list.filter(x => x.project).map(x => [x.project, called(x)]))].sort((a, b) => a[1].localeCompare(b[1])), to = name => { close(); call('project', { name }) }, own = el('input', { placeholder: 'New project name' }); own.setAttribute('aria-label', 'New project name'); sheet('Project', el('p', { textContent: 'Pocket finds the project from the files a chat works on. Choose another one here.' }), opt('Automatic', '', !s.moved, () => to(null)), ...names.map(([p, n]) => opt(n, '', s.moved && p === s.project, () => to(p))), opt('No project', '', s.moved && !s.project, () => to('')), own, btn('pri', 'Move', () => { if (own.value.trim()) to(own.value.trim()) })) }
   sheet('Chat', el('p', { textContent: short(s.cwd) }), inp, btn('pri', 'Rename', () => { close(); const t = inp.value.trim(); if (t) { if (s.id === id) { title = t; paint() } tx({ t: 'rename', id: s.id, title: t }) } }),
-    btn('sec', s.unread ? 'Mark as read' : 'Mark as unread', () => { close(); call('unread', { on: !s.unread }) }), btn('sec', s.archived ? 'Move out of archive' : 'Archive', () => { close(); call('archive', { on: !s.archived }) }), btn('sec', 'Copy chat ID', () => { close(); copyText(s.id) }),
+    btn('sec', s.unread ? 'Mark as read' : 'Mark as unread', () => { close(); call('unread', { on: !s.unread }) }), btn('sec', s.archived ? 'Move out of archive' : 'Archive', () => { close(); call('archive', { on: !s.archived }) }), btn('sec', 'Copy chat ID', () => { close(); copyText(s.id) }), s.project == null ? null : btn('sec', `Project: ${called(s) || 'none'}`, move),
     btn('sec danger', 'Delete', () => sheet('Delete this chat?', el('p', { textContent: `“${s.title}” is deleted from the box. This cannot be undone.` }), btn('sec danger', 'Delete', async () => { close(); try { await req('remove', { id: s.id }); if (s.id === id) newChat() } catch (e) { toast(e.message) } }), btn('pri', 'Keep it', close))))
 }
 
@@ -1607,7 +1709,7 @@ let tall = 0, vh = 0, fitAf = 0
 const fit = () => { fitAf = 0; if (vv.scale > 1.01) return; const h = Math.round(vv.height); tall = Math.max(tall, h); document.body.classList.toggle('kb', !VK && matchMedia('(pointer:coarse)').matches && h < tall - 140 && /TEXTAREA|INPUT|IFRAME/.test(document.activeElement?.tagName)); if (h === vh) return; vh = h; document.documentElement.style.setProperty('--vh', h + 'px'); scrollTo(0, 0); if (stick) bottom() }
 if (vv) { vv.addEventListener('resize', () => { fitAf ||= requestAnimationFrame(fit) }); fit() }
 
-M = more({ buzz, $, el, btn, icon, store, req, toast, toastDo, sheet, done, close, toggle, h3, card, line, segment, bar, clock, short, base, sizeOf, still, side, fill, openChat, newChat, openFiles, showFiles, settings, here, paint: () => paint(), mention: mention1,
+M = more({ shape, hold, buzz, $, el, btn, icon, store, req, toast, toastDo, sheet, done, close, toggle, h3, card, line, segment, bar, clock, short, base, sizeOf, still, side, fill, openChat, newChat, openFiles, showFiles, settings, here, paint: () => paint(), mention: mention1,
   cwd: () => cwd, list: () => list, usage: () => homeUsage(true), keyboard: h => keyboard(h), online: async () => { for (let i = 0; i < 100 && !up; i++) await new Promise(r => setTimeout(r, 100)); return up }, filesOn: () => filesOn, filesAt: () => filesAt, filesBack: () => filesBack(), reloadFiles: () => filesOn || filesPos() === 'popup' && $('sheet').open ? filesSheet(filesAt, 'again') : 0, earlyFiles: () => { if (!filesOn && M.full()) filesSheet(cwd, 'early') } })
 addEventListener('orientationchange', () => { tall = 0 })
 // The chat runs on behind the header, so the header and the shade below it are one.
