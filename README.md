@@ -16,6 +16,10 @@ files and chat history.
   rewind, bookmarks, search and export.
 - **Chats by project:** Pocket finds the project from the files a chat works on. You can move a chat, and give a project its own
   name and colour. With a background picture, projects take their colours from it. Chats at work stand above the projects.
+- **Share a chat:** tap the chat's title, then Share chat. Pocket makes a read-only page of the messages you choose. With a key for
+  pub.s1d.me on the machine (`~/.config/s1d/pub.env`), it puts the page there, and you can update or remove it later.
+  Without a key you save the page as a file. Messages that look like they hold a key or password start left out, but Pocket
+  can miss some, so read the list first. Commands, their output and your photos are never included.
 - **Pictures in replies:** Claude can show pictures from your machine in the chat. Tap one to open it.
 - **Tasks and agents:** watch progress, transcripts and command output, and stop them.
 - **A file browser:** upload, download, rename, cut, copy, paste, delete (to the trash, with undo), and change the working folder.
@@ -114,6 +118,7 @@ Pocket's own data (notification keys, unread marks, bookmarks, uploads, cached f
 | `extras.mjs` | Files, rewind, usage, MCP, rules, memory, search |
 | `projects.mjs` | Finds the project of each chat |
 | `git.mjs` | Reads the state of your repositories. It changes nothing |
+| `share.mjs`, `public/share.js` | The shared page of a chat |
 | `push.mjs`, `public/sw.js` | Notifications |
 | `gfont.mjs` | Fetches Google fonts on the server, so the page loads nothing from other sites |
 | `term.mjs`, `ptyrun.py`, `public/term.*` | The terminal |

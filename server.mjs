@@ -35,6 +35,7 @@ const FILES = {
   '/app.css': [path.join(HERE, 'public/app.css'), 'text/css; charset=utf-8'],
   '/theme.js': [path.join(HERE, 'public/theme.js'), 'text/javascript; charset=utf-8'],
   '/more.js': [path.join(HERE, 'public/more.js'), 'text/javascript; charset=utf-8'],
+  '/share.js': [path.join(HERE, 'public/share.js'), 'text/javascript; charset=utf-8'],
   '/term.html': [path.join(HERE, 'public/term.html'), 'text/html; charset=utf-8'],
   '/term.js': [path.join(HERE, 'public/term.js'), 'text/javascript; charset=utf-8'],
   '/xterm.js': [nm('@xterm/xterm/lib/xterm.mjs'), 'text/javascript; charset=utf-8'],
@@ -57,7 +58,7 @@ const CSP = `default-src 'none'; script-src 'self' 'sha256-${createHash('sha256'
 const TERM_CSP = CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")
 // Each release gets its own script addresses, so an old cached script can never run with a new page.
 // Worked out again whenever one of the files changes, so an update of the page needs no restart.
-const PARTS = ['index.html', 'app.js', 'more.js', 'app.css', 'theme.js', 'term.html', 'term.js'].map(f => path.join(HERE, 'public', f)); let verAt = '', ver = ''
+const PARTS = ['index.html', 'app.js', 'more.js', 'share.js', 'app.css', 'theme.js', 'term.html', 'term.js'].map(f => path.join(HERE, 'public', f)); let verAt = '', ver = ''
 const version = () => { try { const at = PARTS.map(f => fs.statSync(f).mtimeMs).join(); if (at !== verAt) { ver = PARTS.reduce((h, f) => h.update(fs.readFileSync(f)), createHash('sha256').update(fs.readFileSync(import.meta.filename))).digest('hex').slice(0, 12); verAt = at } } catch {} return ver }
 // Text goes out packed, once per version of a file. A browser that still has that version gets a short "unchanged".
 const packed = new Map()
@@ -77,7 +78,7 @@ const server = http.createServer((req, res) => {
   fs.readFile(f[0], (e, body) => {
     if (e) { res.writeHead(500).end(); return }
     // Every script of a release is asked for under the release's own address, so no cache on the way can mix two releases.
-    if (/public\/(app|more|term)\.js$/.test(f[0])) body = String(body).replace(/'(\.\/)?(more\.js|term\.html)'/g, `'$1$2?v=${version()}'`)
+    if (/public\/(app|more|term)\.js$/.test(f[0])) body = String(body).replace(/'(\.\/)?(more\.js|share\.js|term\.html)'/g, `'$1$2?v=${version()}'`)
     const page = f[0].endsWith('.html'); if (page) body = String(body).replace('/*slash*/', SLASH).replace(/(src|href)="(app\.js|app\.css|theme\.js|term\.js)"/g, `$1="$2?v=${version()}"`)
     // An address with this release's number never changes what it means, so it can be kept.
     const mine = !page && new URL(req.url, 'http://x').searchParams.get('v') === version()
@@ -453,7 +454,7 @@ async function sessionList() {
   return list.map(s => {
     const l = lives.get(s.id), o = other.get(s.id)
     const p = saved.project[s.id] ?? project.name(s)
-    return { ...s, project: p, look: Object.hasOwn(saved.look, p) ? saved.look[p] : {}, moved: s.id in saved.project, unread: !!saved.unread[s.id], busy: l ? l.busy : !!o?.busy, jobs: l ? l.running : 0, asks: l ? l.asks.size : o?.waiting ? 1 : 0, where: o?.where }
+    return { ...s, project: p, look: Object.hasOwn(saved.look, p) ? saved.look[p] : {}, moved: s.id in saved.project, unread: !!saved.unread[s.id], shared: !!saved.share[s.id], busy: l ? l.busy : !!o?.busy, jobs: l ? l.running : 0, asks: l ? l.asks.size : o?.waiting ? 1 : 0, where: o?.where }
   })
 }
 let listTimer
