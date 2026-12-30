@@ -33,6 +33,7 @@ Use the same `PORT` and `POCKET_STATE` for the other commands, such as `node cli
 - [ ] llama.cpp without `--jinja`: a note appears and the chat goes on without tools
 - [ ] DeepSeek with a real key: a wrong key is refused, a chat with tools and several messages, an effort level, go on after a restart
 - [ ] On a real phone, with a picture as background: the model panel, More, `/` and + open and close smoothly
+- [ ] The same with the keyboard open: the keyboard leaves and the panel opens as one movement (Chrome, Samsung Internet, and Safari on iPhone)
 - [ ] `./install.sh` on a clean machine: with sudo, with `POCKET_USER=1`, and without Claude Code
 - [ ] `pocket setup` with the real cloudflared: the download, the QR code, a phone on mobile data
 - [ ] Tailscale: `pocket tunnel tailscale`, then `off`. It must leave other `tailscale serve` entries alone

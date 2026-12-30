@@ -88,7 +88,7 @@ function agentRow() {
   requestAnimationFrame(() => {
     const on = r.querySelector('[aria-pressed=true]'), was = facesWas; facesWas = null; if (!on) return
     // The name grows out of the new one while the old one closes to its shape.
-    if (was && !still()) for (const b of r.children) { const w = was.get(b.k); if (w && Math.abs(w - b.offsetWidth) > 1) b.animate([{ width: w + 'px' }, { width: b.offsetWidth + 'px' }], { duration: 420, easing: 'cubic-bezier(.32,.72,0,1)' }); if (b === on) b.querySelector('b').animate([{ opacity: 0 }, { opacity: 0, offset: .3 }, { opacity: 1 }], { duration: 420 }) }
+    if (was && !still()) for (const b of r.children) { const w = was.get(b.k); if (w && Math.abs(w - b.offsetWidth) > 1) b.animate([{ width: w + 'px' }, { width: b.offsetWidth + 'px' }], { duration: 520, easing: GLIDE }); if (b === on) b.querySelector('b').animate([{ opacity: 0 }, { opacity: 0, offset: .3 }, { opacity: 1 }], { duration: 420 }) }
   }); return r
 }
 
@@ -523,7 +523,7 @@ function moved(draw) {
   for (const [k, { n, x, y, w }] of at()) {
     const o = was.get(k); if (!o || Math.abs(o.y - y) > 1600) continue; const f = {}, t = {}; if (o.x !== x || o.y !== y) { f.translate = `${o.x - x}px ${o.y - y}px`; t.translate = '0 0' }
     // A tile that becomes the head of its project grows to it, and the other way round.
-    if (o.w !== w) { f.width = o.w + 'px'; t.width = w + 'px' }; if (Object.keys(f).length) n.animate([f, t], { duration: 420, easing: 'cubic-bezier(.32,.72,0,1)' })
+    if (o.w !== w) { f.width = o.w + 'px'; t.width = w + 'px' }; if (Object.keys(f).length) n.animate([f, t], { duration: 520, easing: GLIDE })
   }
 }
 function row(s, small, plain) {
@@ -639,23 +639,29 @@ let flowing = null
 const parts = b => { const q = b.getBoundingClientRect(), m = new Map(); if (still()) return m; for (const n of b.querySelectorAll(':scope>textarea,.row>:not(.sp)')) if (n.getClientRects().length) { const r = n.getBoundingClientRect(); m.set(n, { x: r.left - q.left, y: r.top - q.bottom, w: r.width, h: r.height }) } return m }
 function glide(b, was) {
   if (!was.size) return; for (const g of b.querySelectorAll('.ghost')) g.remove()
-  const now = parts(b), z = b.currentCSSZoom || 1, o = { duration: 420, easing: 'cubic-bezier(.32,.72,0,1)' }
+  const now = parts(b), z = b.currentCSSZoom || 1, o = { duration: FLOW.duration, easing: GLIDE }
   for (const [n, r] of now) { const a = was.get(n); if (!a) n.animate([{ opacity: 0 }, { opacity: 0, offset: .25 }, { opacity: 1 }], { duration: 350 }); else if (Math.abs(a.x - r.x) + Math.abs(a.y - r.y) > 1) n.animate([{ transform: `translate(${(a.x - r.x) / z}px,${(a.y - r.y) / z}px)` }, { transform: 'none' }], o) }
   for (const [n, a] of was) if (!now.has(n) && n.isConnected && !n.hidden) { const g = n.cloneNode(true); g.removeAttribute('id'); g.classList.add('ghost'); g.inert = true; Object.assign(g.style, { left: a.x / z + 'px', bottom: -(a.y + a.h) / z + 'px', width: a.w / z + 'px', height: a.h / z + 'px' }); b.append(g); g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: 'forwards' }).onfinish = () => g.remove() }
 }
 // The box gets its new size at once, and only a cut edge moves over it. So nothing inside is laid out again on the way, and it stays smooth.
-const FLOW = { duration: 420, easing: 'cubic-bezier(.32,.72,0,1)', fill: 'forwards' }
+// The curve is that of a heavy spring that does not swing: it starts from rest, is quick early, and comes in very softly.
+const GLIDE = CSS.supports('transition-timing-function', 'linear(0,1)') ? (x => `linear(${Array.from({ length: 41 }, (_, i) => +(x(i / 40) / x(1)).toFixed(4)).join()})`)(t => 1 - (1 + 8 * t) * Math.exp(-8 * t)) : 'cubic-bezier(.3,.3,.1,1)'
+document.documentElement.style.setProperty('--glide', GLIDE)
+const FLOW = { duration: 520, easing: GLIDE, fill: 'forwards' }
 const settled = f => flowing ? setTimeout(() => settled(f), 60) : f()
 // An open panel lies over the page: the shade behind the bar keeps the size of the bar.
 const over = tall => { const b = $('box'), bare = panel === 'bar' || closingBar || [...b.parentElement.children].every(x => x === b || !x.offsetHeight), h = bare ? [$('dock'), $('cmds')].reduce((n, x) => n + (x.offsetHeight && x.offsetHeight + (parseFloat(getComputedStyle(x).marginBottom) || 0)), 0) : 0; b.style.marginTop = h || tall ? -(h + (tall || 0)) + 'px' : '' }
 let closingBar = false
+// Everything that moves the bar at the same moment is one movement: the panel, the tab bar that makes room, and the keyboard that leaves (`lead`).
+let lead = null, wasAt = null
 function flow(change, end, shut) {
-  const b = $('box'), cut = flowing && parseFloat(getComputedStyle(b).clipPath.slice(6)) || 0, h0 = b.offsetHeight - cut, was = parts(b); flowing?.cancel(); flowing = null; b.classList.remove('flow'); b.style.height = ''
-  change(); const full = b.offsetHeight, h1 = shut ? shut() : full; if (!shut) glide(b, was)
+  const b = $('box'), f = b.parentElement, low = () => b.getBoundingClientRect().bottom, y0 = wasAt ?? low(), go = lead; lead = wasAt = null; f.classList.add('snap'); const cut = flowing && parseFloat(getComputedStyle(b).clipPath.slice(6)) || 0, h0 = b.offsetHeight - cut, was = parts(b); flowing?.cancel(); flowing = null; b.classList.remove('flow'); b.style.height = ''
+  go?.(); change(); const full = b.offsetHeight, h1 = shut ? shut() : full; if (!shut) glide(b, was)
   const fin = () => { flowing?.cancel(); flowing = null; b.classList.remove('flow'); b.style.height = ''; end?.(); over(); foot() }
-  if (still() || Math.abs(h0 - h1) < 1) return fin()
+  const dy = (y0 - low()) / (b.currentCSSZoom || 1); f.classList.remove('snap')
+  if (still() || Math.abs(h0 - h1) < 1 && Math.abs(dy) < 1) return fin()
   const top = Math.max(h0, h1, full), r = getComputedStyle(b).borderTopLeftRadius, edge = h => `inset(${top - h}px 0px 0px round ${r})`
-  over(top - full); b.classList.add('flow'); b.style.height = top + 'px'; flowing = b.animate([{ clipPath: edge(h0) }, { clipPath: edge(h1) }], FLOW); flowing.onfinish = fin
+  over(top - full); b.classList.add('flow'); b.style.height = top + 'px'; flowing = b.animate([{ clipPath: edge(h0), translate: `0 ${dy}px` }, { clipPath: edge(h1), translate: '0 0' }], FLOW); flowing.onfinish = fin
 }
 let sheetNow = '', fading = null, swap = false
 // The fade of a closing panel must never outlive it: another panel may open before it is over.
@@ -667,8 +673,7 @@ function sheet(t, ...kids) {
     const same = panel === 'bar' && $('dockhead').dataset.t === t, x = el('button', { className: 'ic', onclick: close }, icon('M6 6l12 12M18 6L6 18')); x.setAttribute('aria-label', 'Close')
     const find = kids.filter(k => k.matches('.find')), top = kids.find(k => k.matches('.agrow,.dtop')), how = swap ? 'swap' : 'in'; swap = false; const rest = kids.filter(k => k !== top && !find.includes(k) && !k.shut)
     panel = 'bar'; unfade(); $('dock').classList.remove('out')
-    flow(() => { $('cmds').hidden = true; $('dock').hidden = false; $('dockhead').dataset.t = t; $('dockhead').replaceChildren(el('div', { className: 'dt' + (top ? ' ags' : '') }, el('h2', { textContent: t }), ...(top ? [top] : []), x), ...find); $('dockin').replaceChildren(...rest); if (!same) { $('dockin').scrollTop = 0; $('dock').classList.remove('in', 'swap'); void $('dock').offsetWidth; $('dock').classList.add(how) } })
-    document.body.classList.add('docked')
+    flow(() => { document.body.classList.add('docked'); $('cmds').hidden = true; $('dock').hidden = false; $('dockhead').dataset.t = t; $('dockhead').replaceChildren(el('div', { className: 'dt' + (top ? ' ags' : '') }, el('h2', { textContent: t }), ...(top ? [top] : []), x), ...find); $('dockin').replaceChildren(...rest); if (!same) { $('dockin').scrollTop = 0; $('dock').classList.remove('in', 'swap'); void $('dock').offsetWidth; $('dock').classList.add(how) } })
   } else {
     panel = 'page'; $('sheetin').replaceChildren(el('h2', { textContent: t }), ...kids); if (!$('sheet').open) { $('sheet').showModal(); document.activeElement?.blur() } $('sheet').scrollTop = 0
   }
@@ -680,13 +685,13 @@ function close() {
   else if (panel === 'bar' && !closing) { closing = true; queueMicrotask(() => { if (closing) shrink() }) }
 }
 function shrink() {
-  closing = false; panel = null; menuDraw = null; document.body.classList.remove('docked')
+  closing = false; panel = null; menuDraw = null
   if ($('dock').contains(document.activeElement)) document.activeElement.blur()
   const d = $('dock'); d.classList.remove('in', 'swap'); d.classList.add('out'); closingBar = true
   const fade = still() ? null : () => d.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: 'ease-out', fill: 'forwards' }); unfade()
-  flow(() => {}, () => { closingBar = false; unfade(); d.hidden = true; d.classList.remove('out'); $('dockhead').replaceChildren(); $('dockin').replaceChildren(); delete $('dockhead').dataset.t }, () => { d.hidden = true; const h = $('box').offsetHeight; d.hidden = false; fading = fade?.(); return h })
+  flow(() => document.body.classList.remove('docked'), () => { closingBar = false; unfade(); d.hidden = true; d.classList.remove('out'); $('dockhead').replaceChildren(); $('dockin').replaceChildren(); delete $('dockhead').dataset.t }, () => { d.hidden = true; const h = $('box').offsetHeight; d.hidden = false; fading = fade?.(); return h })
 }
-const fromBar = (name, f) => { if (panel === 'bar' && $('dockhead').dataset.from === name) return close(); inBar = true; try { f() } finally { inBar = false } $('dockhead').dataset.from = name }
+const fromBar = (name, f) => { if (panel === 'bar' && $('dockhead').dataset.from === name) return close(); afterKeys(() => { inBar = true; try { f() } finally { inBar = false } $('dockhead').dataset.from = name }) }
 $('sheet').onclick = e => { if (e.target === $('sheet')) close() }
 $('sheet').addEventListener('close', () => { if ($('sheet').open) return; if (panel === 'page') panel = null; setTimeout(() => { if (!$('sheet').open) $('sheetin').replaceChildren() }, still() ? 0 : 320) })
 document.addEventListener('pointerdown', e => { if (panel === 'bar' && !$('box').contains(e.target) && !$('sheet').open) close() })
@@ -1821,18 +1826,32 @@ const vv = window.visualViewport
 // ---------- the on-screen keyboard ----------
 // Where the browser allows it, the keyboard slides over the page and the page keeps its size. Only the message bar rides up on top of it, and the
 // chat moves along when it is at its end. Nothing is laid out again while the keyboard moves.
-const VK = matchMedia('(pointer:coarse)').matches ? navigator.virtualKeyboard : null, RIDE = { duration: 260, easing: 'cubic-bezier(.2,.7,.1,1)' }, spacer = el('div', { id: 'lift' }); let kbH = 0
-function keyboard(h) {
-  h = Math.max(0, Math.round(h)); if (h === kbH) return; kbH = h
+const VK = matchMedia('(pointer:coarse)').matches ? navigator.virtualKeyboard : null, RIDE = { duration: 360, easing: GLIDE }, spacer = el('div', { id: 'lift' }); let kbH = 0
+function keyboard(h, ride = RIDE) {
+  h = Math.max(0, Math.round(h)); if (h === kbH || leaving && h) return; kbH = h
   const z = document.documentElement.currentCSSZoom || 1, s = $('scroll'), f = document.querySelector('footer'), k = h / z, pad = M.full() && $('tabs').offsetHeight ? $('tabs').offsetHeight + 4 : parseFloat(getComputedStyle(f).paddingBottom) || 0, up = h ? Math.max(0, k - pad + 8) : 0
   document.body.classList.toggle('vk', h > 0); for (const n of [f, $('shade'), $('down')]) n.style.transform = up ? `translate3d(0,${-up}px,0)` : ''
   for (const n of ['dock', 'sheet', 'set', 'cards']) $(n).style.setProperty('--kb', k + 'px'); $('termv').style.bottom = h ? k + 8 + 'px' : ''
-  const at = s.scrollTop, end = stick; s.append(spacer); spacer.style.height = up + 'px'; if (end) { s.scrollTop = s.scrollHeight; const d = s.scrollTop - at; if (d && !still()) $('log').animate([{ transform: `translate3d(0,${d}px,0)` }, { transform: 'none' }], RIDE) }
+  const at = s.scrollTop, end = stick; s.append(spacer); spacer.style.height = up + 'px'; if (end) { s.scrollTop = s.scrollHeight; const d = s.scrollTop - at; if (d && !still()) $('log').animate([{ transform: `translate3d(0,${d}px,0)` }, { transform: 'none' }], ride) }
 }
+// A panel opened with the keyboard up. The keyboard is sent away first, and the panel starts from where the bar is now. While the keyboard slides out,
+// its own reports are not followed: the bar is already on its way to the right place.
+let leaving = 0, waiting = null
+function afterKeys(f) {
+  const small = document.body.classList.contains('kb'); if (!kbH && !small) return f(); if (waiting) return
+  const y = $('box').getBoundingClientRect().bottom, away = () => { clearTimeout(leaving); leaving = setTimeout(() => { leaving = 0; if (VK) keyboard(VK.boundingRect.height); else if (vv) fit() }, 700) }
+  document.activeElement?.blur()
+  if (kbH) { away(); lead = () => keyboard(0, FLOW); f(); lead = null; return }
+  if (innerHeight - vv.height > 140) { away(); lead = () => high(tall); f(); lead = null; return }          // iOS: the page was never made smaller
+  // The browser makes the page larger again, a moment later. That is when it starts.
+  const t = setTimeout(() => waiting?.(), 350); waiting = () => { clearTimeout(t); waiting = null; wasAt = y; f(); wasAt = null }
+}
+document.addEventListener('focusin', e => { if (leaving && /TEXTAREA|INPUT/.test(e.target.tagName)) { clearTimeout(leaving); leaving = 0 } })
 if (VK) { VK.overlaysContent = true; VK.addEventListener('geometrychange', () => keyboard(VK.boundingRect.height)) }
 // Elsewhere the page is made smaller by the browser; follow it once per frame, and only when it really changed.
 let tall = 0, vh = 0, fitAf = 0
-const fit = () => { fitAf = 0; if (vv.scale > 1.01) return; const h = Math.round(vv.height); tall = Math.max(tall, h); document.body.classList.toggle('kb', !VK && matchMedia('(pointer:coarse)').matches && h < tall - 140 && /TEXTAREA|INPUT|IFRAME/.test(document.activeElement?.tagName)); if (h === vh) return; vh = h; document.documentElement.style.setProperty('--vh', h + 'px'); scrollTo(0, 0); if (stick) bottom() }
+const high = h => { vh = h; document.body.classList.remove('kb'); document.documentElement.style.setProperty('--vh', h + 'px'); scrollTo(0, 0) }
+const fit = () => { fitAf = 0; if (leaving) return; if (vv.scale > 1.01) return; const h = Math.round(vv.height); tall = Math.max(tall, h); document.body.classList.toggle('kb', !VK && matchMedia('(pointer:coarse)').matches && h < tall - 140 && /TEXTAREA|INPUT|IFRAME/.test(document.activeElement?.tagName)); if (h === vh) return; vh = h; document.documentElement.style.setProperty('--vh', h + 'px'); scrollTo(0, 0); if (stick) bottom(); if (!document.body.classList.contains('kb')) waiting?.() }
 if (vv) { vv.addEventListener('resize', () => { fitAf ||= requestAnimationFrame(fit) }); fit() }
 
 const AG = agentPages({ face, el, btn, card, h3, req, toast, toggle, sheet, opt, shut, close, copyText, ago, setup: () => settings('agents') })
