@@ -754,23 +754,42 @@ function effortBar(m) {
   const box = el('div', { className: 'think-set' }, el('div', { className: 'eh' }, el('span', {}, name, say), reset), bar, el('div', { className: 'ends' }, el('span', { textContent: 'Faster' }), el('span', { textContent: 'Smarter' })))
   box.steps = all.join(); box.sync = () => { if (!bar.down && cur !== effort) { clearTimeout(t); set(effort) } }; return box
 }
-// The models as a wheel: turn it, and the one in the middle is used. It has no end: the list is there so many times that no flick gets
-// through it, and at rest the wheel goes back to the middle one without anything to see. Only the rows in sight are filled.
+// The models as a wheel: turn it, and the one in the middle is used. It has no end: each row is moved to wherever it is needed next.
+// The wheel has a movement of its own instead of the browser's scrolling. When you let go it is already known on which row it will stop,
+// and it slows down right into that row, so there is no second movement to straighten it.
 // `o` makes it a wheel of something else: then turning only shows, and a tap on the one in the middle chooses it.
 function wheel(l, o) {
-  const w = el('div', { className: 'wheel' + (o ? ' tall' : ''), tabIndex: 0 }), H = o ? 54 : 48, N = l.length, about = el('p', { className: 'wabout' }), mod = i => (i % N + N) % N, K = Math.ceil(120 / N); let t = 0, set = false, lit = new Set()
-  const at = () => o ? o.at : Math.max(0, l.findIndex(x => x.value === model || !model && x.full && x.full === info('')?.full)), to = i => w.scrollTo({ top: i * H, behavior: still() ? 'auto' : 'smooth' })
-  w.append(...Array.from({ length: 2 * K + 1 }, (_, c) => c).flatMap(c => l.map((x, i) => { const b = el('button', { tabIndex: -1, onclick: () => o && Math.round(w.scrollTop / H) === c * N + i ? o.tap(x) : to(c * N + i) }); b.k = x.id; if (c !== K) b.setAttribute('aria-hidden', true); return b }))); w.setAttribute('role', 'listbox'); w.setAttribute('aria-label', o?.name || 'Model')
-  const turn = () => { const p = w.scrollTop / H; const near = new Set(); for (let i = Math.max(0, Math.floor(p) - 4); i <= p + 5 && i < w.children.length; i++) near.add(i)
-    for (const i of new Set([...lit, ...near])) { const b = w.children[i], d = i - p, a = Math.min(1, Math.abs(d) / (o ? 4 : 2.6)); if (!b.firstChild) b.append(...(o ? o.row(l[mod(i)]) : [l[mod(i)].name])); b.style.opacity = 1 - a * .85; b.style.transform = `perspective(${o ? 1600 : 400}px) rotateX(${Math.max(-70, Math.min(70, d * (o ? -18 : -24)))}deg) scale(${o ? 1 - a * a * .5 : 1 - a * .12})`; b.setAttribute('aria-selected', Math.round(p) === i) } lit = near
-    const x = l[mod(Math.round(p))], s = o ? '' : x.ends ? `Older model. ${x.description}` : x.value.startsWith('claude-') ? 'Older model' : x.description; if (about.textContent !== s) about.textContent = s; o?.turn(x) }
-  const rest = () => { if (!w.offsetHeight) return; const i = Math.round(w.scrollTop / H), c = K * N + mod(i); if (i !== c && !held) { was = c; w.scrollTop += (c - i) * H; turn() } }
-  let was = -1, held = false; w.ontouchstart = () => { held = true }; w.ontouchend = w.ontouchcancel = () => { held = false; clearTimeout(t); t = setTimeout(end, 160) }
-  const end = () => { rest(); if (!o && pick && pick.value !== l[at()].value) tune({ model: pick.value === 'default' ? '' : pick.value }) }; let pick = null
-  // A closed panel scrolls back to its start by itself; that is not a choice.
-  w.onscroll = () => { if (!set || !w.offsetHeight || !panel) return; turn(); const i = Math.round(w.scrollTop / H); pick = l[mod(i)]; if (i !== was) buzz(12); was = i; clearTimeout(t); t = setTimeout(end, 160) }
-  w.onkeydown = e => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d) { e.preventDefault(); to(Math.round(w.scrollTop / H) + d) } else if (o && e.key === 'Enter') { e.preventDefault(); o.tap(l[mod(Math.round(w.scrollTop / H))]) } }
-  requestAnimationFrame(() => { w.scrollTop = (K * N + at()) * H; turn(); requestAnimationFrame(() => { set = true }) }); return el('div', { className: 'wbox' }, o ? o.cut : about, w)
+  const w = el('div', { className: 'wheel' + (o ? ' tall' : ''), tabIndex: 0 }), H = o ? 54 : 48, N = l.length, far = o ? 4 : 2.6, all = N * Math.ceil(10 / N), about = el('p', { className: 'wabout' }), mod = (i, n = N) => (i % n + n) % n
+  const at = () => o ? o.at : Math.max(0, l.findIndex(x => x.value === model || !model && x.full && x.full === info('')?.full)); let pos = at(), goal = pos, raf = 0, now = null
+  const rows = Array.from({ length: all }, (_, i) => { const x = l[i % N], b = el('button', { tabIndex: -1, onclick: () => tap(b) }, ...(o ? o.row(x) : [x.name])); b.k = x.id; b.setAttribute('role', 'option'); if (i >= N) b.setAttribute('aria-hidden', true); return b }); w.append(...rows); w.setAttribute('role', 'listbox'); w.setAttribute('aria-label', o?.name || 'Model')
+  const draw = () => {
+    const c = Math.round(pos)
+    rows.forEach((b, k) => { const i = pos + mod(k - pos + all / 2, all) - all / 2, d = i - pos, a = Math.min(1, Math.abs(d) / far), hide = Math.abs(d) >= far; if (hide && b.off) return; b.off = hide; b.i = Math.round(i); b.style.visibility = hide ? 'hidden' : ''; b.style.opacity = 1 - a * .85
+      b.style.transform = `translateY(${d * H}px) perspective(${o ? 1600 : 400}px) rotateX(${Math.max(-70, Math.min(70, d * (o ? -18 : -24)))}deg) scale(${o ? 1 - a * a * .5 : 1 - a * .12})`; b.setAttribute('aria-selected', b.i === c) })
+    if (c === now) return; if (now !== null) buzz(12); now = c
+    const x = l[mod(c)], s = o ? '' : x.ends ? `Older model. ${x.description}` : x.value.startsWith('claude-') ? 'Older model' : x.description; if (about.textContent !== s) about.textContent = s; o?.turn(x)
+  }
+  const stop = () => { cancelAnimationFrame(raf); raf = 0 }
+  const end = () => { pos = goal = mod(Math.round(pos), all); now = pos; draw(); const x = l[mod(pos)]; if (!o && x.value !== l[at()].value) tune({ model: x.value === 'default' ? '' : x.value }) }
+  // To row `g` in `ms`. The curve starts with the speed 4 × way / ms, so a flick goes on exactly as fast as the finger left it.
+  const run = (g, ms) => { stop(); goal = g; const from = pos, t0 = performance.now(); if (still() || Math.abs(g - from) < .002) { pos = g; draw(); return end() }
+    const step = () => { if (!w.isConnected || !panel) return stop(); const t = Math.min(1, (performance.now() - t0) / ms); pos = g - (g - from) * (1 - t) ** 4; draw(); if (t < 1) raf = requestAnimationFrame(step); else { raf = 0; end() } }; raf = requestAnimationFrame(step) }
+  const to = g => run(g, 460), tap = b => { if (drag?.used) return; if (b.i !== Math.round(pos)) to(b.i); else if (o) o.tap(l[mod(b.i)]) }
+  // The finger leads. The speed is that of its last 90 ms.
+  let drag = null
+  w.onpointerdown = e => { if (e.button) return; drag = { id: e.pointerId, y: e.clientY, pos, used: !!raf, on: true, z: w.currentCSSZoom || 1, log: [[e.timeStamp, e.clientY]] }; stop() }
+  w.onpointermove = e => { const d = drag; if (!d?.on || e.pointerId !== d.id) return; const y = e.clientY - d.y; if (!d.go) { if (Math.abs(y) < 5) return; d.go = d.used = true; d.y = e.clientY; w.setPointerCapture(d.id); return }
+    pos = d.pos - y / d.z / H; d.log.push([e.timeStamp, e.clientY]); while (d.log.length > 2 && e.timeStamp - d.log[0][0] > 90) d.log.shift(); raf ||= requestAnimationFrame(() => { raf = 0; draw() }) }
+  w.onpointerup = w.onpointercancel = e => {
+    const d = drag; if (!d?.on || e.pointerId !== d.id) return; d.on = false; if (!d.used) return; stop()
+    const [t, y] = d.log[0], v = d.go && e.type === 'pointerup' && e.timeStamp - d.log.at(-1)[0] < 60 ? Math.max(-.09, Math.min(.09, (y - d.log.at(-1)[1]) / d.z / H / Math.max(8, d.log.at(-1)[0] - t))) : 0
+    if (Math.abs(v) < .002) return run(Math.round(pos), 320)
+    let g = Math.round(pos + v * 300); if ((g - pos) * v <= 0) g = v > 0 ? Math.ceil(pos + .01) : Math.floor(pos - .01); run(g, Math.max(320, Math.min(1500, 4 * (g - pos) / v)))
+  }
+  // A mouse wheel goes row by row, a touchpad follows the fingers.
+  let rest = 0; w.addEventListener('wheel', e => { e.preventDefault(); const y = e.deltaMode ? e.deltaY * 34 : e.deltaY; if (Math.abs(y) >= 50) return to(Math.round(goal) + Math.sign(y)); stop(); pos += y / H; goal = pos; draw(); clearTimeout(rest); rest = setTimeout(() => run(Math.round(pos), 320), 90) }, { passive: false })
+  w.onkeydown = e => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d) { e.preventDefault(); to(Math.round(goal) + d) } else if (o && e.key === 'Enter') { e.preventDefault(); o.tap(l[mod(Math.round(goal))]) } }
+  draw(); return el('div', { className: 'wbox' }, o ? o.cut : about, w)
 }
 // With the wheel both switches are always there, so the panel keeps its height from model to model.
 const modelPair = m => [toggle('Fast', '', !!m?.fast && fast, v => tune({ fast: v }), !m?.fast), toggle('Thinking', '', think, v => tune({ think: v }), !m?.thinkOff)]
