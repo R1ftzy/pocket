@@ -18,7 +18,7 @@ Use the same `PORT` and `POCKET_STATE` for the other commands, such as `node cli
 | What | How |
 |---|---|
 | Codex 0.164 | The real program with a stand-in model: approval, a command, reply, resume |
-| Gemini CLI 0.74, Qwen Code 0.35, opencode 1.19 | The real programs, first contact only. opencode also opened a session |
+| Antigravity CLI 1.6, Qwen Code 0.35, opencode 1.19 | The real programs, first contact only. opencode also opened a session |
 | ACP, llama.cpp and DeepSeek chats | Stand-ins only |
 | Pairing, removing a device, strangers, wrong codes | Automatic tests, with a stand-in for cloudflared |
 | The page | Chromium at phone and laptop size |
@@ -26,7 +26,7 @@ Use the same `PORT` and `POCKET_STATE` for the other commands, such as `node cli
 ## Please check
 
 - [ ] Codex, signed in: a chat, an approval, Stop, an effort level, a photo
-- [ ] Gemini CLI, signed in: the same, then Plan mode, then restart Pocket and go on with the chat
+- [ ] Antigravity CLI, signed in: the same, then Plan mode, then restart Pocket and go on with the chat
 - [ ] opencode or Qwen Code: the same
 - [ ] Copilot CLI, Cursor CLI, Goose: never started from Pocket. Their options come from their documentation
 - [ ] llama.cpp: a small model with `--jinja` (1 to 2 GB is enough), an edit, a command, Stop

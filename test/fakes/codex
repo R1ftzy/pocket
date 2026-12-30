@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // A stand-in for `codex app-server`.
+import fs from 'node:fs'
 import rl from 'node:readline'
 const send = m => process.stdout.write(JSON.stringify(m) + '\n'), waits = new Map(); let n = 100
 const ask = (method, params) => new Promise(r => { waits.set(++n, r); send({ id: n, method, params }) }), T = 'th1', U = 'tu1'
@@ -16,8 +17,10 @@ async function turn(p) {
   } else { tell('item/agentMessage/delta', { itemId: 'm1', delta: 'Hel' }); tell('item/agentMessage/delta', { itemId: 'm1', delta: 'lo' }); agent(`Hello ${p.approvalPolicy} ${p.sandboxPolicy.type}`) }
   tell('turn/completed', { turn: { id: U, status: 'completed', error: null } })
 }
+let account = { type: 'chatgpt', email: 'a@b.c', planType: 'plus' }; const conf = { web_search: 'live', model_verbosity: null }
 const on = {
-  initialize: () => ({}), 'account/read': () => ({ account: { type: 'chatgpt' }, requiresOpenaiAuth: true }), 'thread/start': () => ({ thread: { id: T } }), 'thread/resume': p => ({ thread: { id: p.threadId } }),
+  initialize: () => ({}), 'account/read': () => ({ account: process.env.NO_ACCOUNT ? null : account, requiresOpenaiAuth: true }), 'account/rateLimits/read': () => ({ rateLimits: { primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 2000000000 } } }), 'config/read': () => ({ config: conf }),
+  'config/value/write': p => { if (process.env.WROTE) fs.appendFileSync(process.env.WROTE, JSON.stringify(p) + '\n'); return {} }, 'account/login/start': p => { if (p.type === 'apiKey') return { type: 'apiKey' }; setTimeout(() => send({ method: 'account/login/completed', params: { success: true } }), 300); return { type: 'chatgptDeviceCode', loginId: 'l', userCode: 'ABCD-1234', verificationUrl: 'https://example.com/device' } }, 'thread/start': () => ({ thread: { id: T } }), 'thread/resume': p => ({ thread: { id: p.threadId } }),
   'model/list': () => ({ data: [{ id: 'g', model: 'g-1', displayName: 'G One', description: 'Fast', hidden: false, isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }] }], nextCursor: null }),
   'turn/start': p => { setTimeout(() => turn(p), 10); return { turn: { id: U } } }, 'turn/interrupt': () => { tell('turn/completed', { turn: { id: U, status: 'interrupted', error: null } }); return {} },
 }

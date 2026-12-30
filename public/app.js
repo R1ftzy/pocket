@@ -3,7 +3,7 @@ import DOMPurify from './purify.js'
 import hljs from './hljs.js'
 import more from './more.js'
 import agentPages from './agents.js'
-import { pet, dotPet } from './pets.js'
+import { pet, dotPet, tint as petTint, order } from './pets.js'
 
 // The live reply and the working line move into the last turn, so they keep working when they are off the page for a moment.
 let M = null
@@ -81,11 +81,12 @@ let facesWas = null
 function agentRow() {
   const one = (a, on) => { const b = el('button', { className: 'ag', title: a.name, onclick: () => on && !A()?.signedOut ? 0 : useAgent(a.id) }, face(a.id), on ? el('b', { textContent: a.name }) : null); b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', a.name); b.k = a.id; return b }
   if (!recent().some(x => x.id === agent)) used(agent)
-  const r = el('div', { className: 'agrow' }, ...recent().map(x => everyone().find(a => a.id === x.id)).filter(Boolean).map(a => one(a, a.id === agent)), el('button', { className: 'ag agall', textContent: 'More', onclick: () => turnInto(providers) })); r.setAttribute('role', 'group'); r.setAttribute('aria-label', 'Agent')
+  const r = el('div', { className: 'agrow' }, ...recent().map(x => everyone().find(a => a.id === x.id)).filter(Boolean).map(a => one(a, a.id === agent)), el('button', { className: 'ag agall', title: 'All agents', textContent: 'More', onclick: () => turnInto(providers) })); r.setAttribute('role', 'group'); r.setAttribute('aria-label', 'Agent')
   requestAnimationFrame(() => {
     const on = r.querySelector('[aria-pressed=true]'), was = facesWas; facesWas = null; if (!on) return
     // The name grows out of the new one while the old one closes to its shape.
-    if (was && !still()) for (const b of r.children) { const w = was.get(b.k); if (w && Math.abs(w - b.offsetWidth) > 1) b.animate([{ width: w + 'px' }, { width: getComputedStyle(b).width }], { duration: 520, easing: GLIDE }); if (b === on) b.querySelector('b').animate([{ opacity: 0 }, { opacity: 0, offset: .3 }, { opacity: 1 }], { duration: 420 }) }
+    // Nothing is laid out again on the way: each one slides from where it was, and the new one opens under its cut edge.
+    if (was && !still()) for (const [b, x, w] of [...r.children].map(b => [b, b.offsetLeft, b.offsetWidth])) { const [x0, w0] = was.get(b.k) || [x, w]; if (Math.abs(x0 - x) > 1 || w > w0 + 1) b.animate([{ transform: `translateX(${x0 - x}px)`, clipPath: `inset(0 ${Math.max(0, w - w0)}px 0 0 round 22px)` }, { transform: 'none', clipPath: 'inset(0 0 0 0 round 22px)' }], { duration: 340, easing: GLIDE }); if (b === on) b.querySelector('b').animate([{ opacity: 0 }, { opacity: 0, offset: .3 }, { opacity: 1 }], { duration: 340 }) }
   }); return r
 }
 
@@ -108,15 +109,63 @@ function turnInto(f) {
     mark.animate([{ transform: inner(a, a.face) }, { transform: inner(b, b.face) }], FLOW); name.animate([{ transform: inner(a, a.name) }, { transform: inner(b, b.name) }], FLOW)
   })
 }
+// ---------- the same two on a wide window with a mouse: everything at once, one click each ----------
+// The agents stand on the left and the models of the chosen one on the right, so there is no second page and nothing to turn.
+const desk = () => mouse.matches, mouse = matchMedia('(min-width:700px) and (hover:hover) and (pointer:fine)')
+mouse.addEventListener('change', () => { if (panel === 'bar') close() })
+// The arrow keys go to the nearest button in that direction.
+function roam(box) {
+  box.addEventListener('keydown', e => {
+    const d = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key], on = e.target.closest('button'); if (!d || !on) return
+    const mid = b => { const q = b.getBoundingClientRect(); return [q.left + q.width / 2, q.top + q.height / 2] }, [x, y] = mid(on); let best = null, least = 1e9; e.preventDefault()
+    for (const b of box.querySelectorAll('button')) { if (b === on || !b.offsetHeight) continue; const [u, v] = mid(b), far = (u - x) * d[0] + (v - y) * d[1], off = Math.abs((u - x) * d[1]) + Math.abs((v - y) * d[0]); if (far > 4 && far + off * 2 < least) { least = far + off * 2; best = b } }
+    best?.focus()
+  }); return box
+}
+let sideAt = null
+// `a`: the agent that is shown, `kids`: what stands beside the list. The ones that are not on this machine wait behind "Add an agent".
+function duo(a, ...kids) {
+  const row = (x, f, pic) => { const t = pic ? '' : agentState(x), b = el('button', { className: 'dag', onclick: f }, pic || face(x.id), el('b', { textContent: x.name }), t && t !== 'In use' ? el('small', { textContent: t }) : null); b.setAttribute('aria-pressed', pic ? !!a.gone : x.id === a.id); return b }
+  const l = agentList(), gone = l.some(x => x.gone), pill = el('i', { className: 'dsel' }), side = roam(el('div', { className: 'dside' }, pill, ...l.filter(x => !x.gone).map(x => row(x, () => x.signedOut ? needs(x) : useAgent(x.id))), gone ? row({ name: 'Add an agent' }, addAgent, icon('M12 5v14M5 12h14')) : null)), box = el('div', { className: 'duo' + (a.id === agent ? '' : ' other') }, side, el('div', { className: 'dpane' }, ...kids.filter(Boolean)))
+  side.setAttribute('role', 'group'); side.setAttribute('aria-label', 'Agent'); const was = panel === 'bar' && $('dock').querySelector('.duo') ? sideAt : null, held = $('dock').contains(document.activeElement) && document.activeElement.closest('.dside')
+  sheet('Model', box); const on = side.querySelector('[aria-pressed=true]'); if (!on) return pill.remove()
+  // The mark goes from the agent before to this one.
+  sideAt = on.offsetTop; pill.style.transform = `translateY(${sideAt}px)`; if (was !== null && !still()) { if (was !== sideAt) pill.animate([{ transform: `translateY(${was}px)` }, { transform: `translateY(${sideAt}px)` }], { duration: 340, easing: GLIDE }); box.lastChild.animate([{ opacity: .35 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' }) }
+  if (held) on.focus(); else if (was === null) (box.querySelector('.mgrid [aria-pressed=true]') || on).focus({ preventScroll: true })
+}
+const addAgent = () => duo({ gone: true }, roam(el('div', { className: 'mtiles' }, ...agentList().filter(x => x.gone).map(x => el('button', { className: 'mtile madd', onclick: () => needs(x) }, face(x.id), el('span', {}, el('b', { textContent: x.name }), el('small', { textContent: agentState(x) })))))))
+const needs = a => a.needs ? linkSheet(a) : a.gone ? getAgent(a) : a.id === 'codex' ? optionsOf(a.id) : desk() ? duo(a, ...signIn(a)) : inTerm(a, 'login')
+const signIn = a => [el('p', { textContent: `${a.name} is on this machine, but not signed in. Pocket opens a terminal with the command typed in. Press Enter there, sign in, then come back.` }), cutBar('Sign in', 'Sign in', () => inTerm(a, 'login')), el('div', { className: 'mopts' }, ...agentOpts(a.id))]
+// The models as tiles. The older ones are behind a row that opens: the panel grows with them, and scrolls only when there is no more room.
+// A long list gets a field to search in.
+let oldOpen = false
+function modelGrid(l) {
+  const old = x => !A() && x.value.startsWith('claude-'), v = x => x.value === 'default' ? '' : x.value, on = x => l[rowOf(l)] === x, all = []
+  const one = x => { const [, from, short] = A() && x.name.match(/^([^/]+)\/(.+)$/) || [], [a, ...d] = A() ? [short || x.name, x.description || from] : (x.description || '').split(' · '), full = !A() && /\d/.test(a) && a.startsWith(x.name), small = old(x), cost = !small && d.find(t => t?.startsWith('$')), b = el('button', { className: 'mtile' + (small ? ' msmall' : ''), title: x.ends ? x.description : short ? x.name : cost ? `Price in and out: ${cost.replace('Mtok', 'million tokens')}` : '', onclick: e => { if (!e.detail && on(x)) { close(); T.focus() } else tune({ model: v(x) }) } }, el('b', { textContent: full || short ? a : x.name }, ...(cost ? [el('i', { textContent: cost.replace(/ ?(\(.*|per Mtok.*)/, '') })] : [])), small ? x.ends ? el('small', { textContent: x.description }) : null : el('small', { textContent: (full || A() ? d : [a, ...d]).filter(t => t && t !== cost).join(' · ') })); b.x = x; all.push(b); return b }
+  const main = el('div', { className: 'mtiles' }, ...l.filter(x => !old(x)).map(one)), rest = l.filter(old), more = rest.length ? el('div', { className: 'mtiles mrest' }, ...rest.map(one)) : null, now = el('small'), g = roam(el('div', { className: 'models mgrid' }, main))
+  if (more) {
+    const b = el('button', { className: 'mold', onclick: () => { oldOpen = !oldOpen; flow(open); if (oldOpen && !still()) more.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' }) } }, el('b', { textContent: 'Older models' }), now, icon('M6 9.5l6 6 6-6'))
+    const open = () => { g.classList.toggle('all', oldOpen); more.hidden = !oldOpen; b.setAttribute('aria-expanded', oldOpen); if (!oldOpen) g.scrollTop = 0 }
+    if (rest.some(on)) oldOpen = true; g.append(b, more); open()
+  }
+  // The lower edge fades for as long as there is more below it.
+  const edge = () => g.classList.toggle('below', g.scrollHeight - g.clientHeight - g.scrollTop > 6); g.onscroll = edge; new ResizeObserver(edge).observe(g); if (more) new ResizeObserver(edge).observe(more)
+  g.sync = () => { for (const b of all) b.setAttribute('aria-pressed', !!on(b.x)); now.textContent = rest.find(on)?.name || rest.length || '' }; g.sig = sigOf(l); g.sync(); g.setAttribute('role', 'group'); g.setAttribute('aria-label', 'Model'); if (l.length < 16) return [g]
+  const f = el('input', { className: 'mfind', type: 'search', placeholder: `Search ${l.length} models`, autocomplete: 'off', spellcheck: false }); f.setAttribute('aria-label', 'Search models')
+  f.oninput = () => { const q = f.value.trim().toLowerCase().split(/\s+/); for (const b of all) b.hidden = !q.every(w => `${b.x.name} ${b.x.value}`.toLowerCase().includes(w)) }; f.onkeydown = e => { const b = all.find(b => !b.hidden); if (e.key === 'Enter' && b) tune({ model: v(b.x) }); else if (e.key === 'ArrowDown' && b) { e.preventDefault(); e.stopPropagation(); b.focus() } }
+  return A() ? [f, g] : [g]
+}
 const DO = { Use: 'M5 12.5l4.500 4.500L19 7.500', 'In use': 'M5 12.5l4.500 4.500L19 7.500', Install: 'M12 4.500v11M7 11l5 5 5-5M6 20h12', 'Sign in': 'M10 16.500l4.500-4.500L10 7.500M14.500 12H4M14 4.500h5.500v15H14', 'Add key': 'M8 15.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM11.500 12H20v3.500M16.500 12v2.500', Connect: 'M9.500 14.500l5-5M11 7.500l2-2a3.900 3.900 0 0 1 5.500 5.500l-2 2M13 16.500l-2 2A3.900 3.900 0 0 1 5.500 13l2-2', 'Get it': 'M7.500 16.500l9-9M9.500 7.500h7v7' }
 const backTo = (f, t) => { const b = el('button', { className: 'ic', onclick: f }, icon('M14.5 6l-6 6 6 6')); b.setAttribute('aria-label', t); return b }
 // The end of a small panel: one shape cut in two, back and the thing to do.
-const cutBar = (what, t, f) => { const go = el('button', { className: 'cdo', onclick: f }, icon(DO[what]), t); return Object.assign(el('div', { className: 'cutbar' }, backTo(providers, 'Back to the agents'), f ? go : null), { go }) }
-const ORDER = ['claude', 'codex', 'gemini', 'llama', 'deepseek']
+const cutBar = (what, t, f) => { const go = el('button', { className: 'cdo', onclick: f }, icon(DO[what]), t); return Object.assign(el('div', { className: 'cutbar' }, desk() ? null : backTo(providers, 'Back to the agents'), f ? go : null), { go }) }
+const ORDER = ['claude', 'codex', 'antigravity', 'llama', 'deepseek']
+const agentList = () => { const place = a => { const i = ORDER.indexOf(a.id); return i < 0 ? 9 : i }; return [...everyone(), ...missing.map(a => ({ ...a, gone: true }))].sort((a, b) => place(a) - place(b)) }
+const agentState = a => a.gone ? a.needs === 'key' ? 'Add key' : a.needs ? 'Connect' : a.cmd ? 'Install' : 'Get it' : a.signedOut ? 'Sign in' : a.id === agent ? 'In use' : ''
 function providers() {
-  const place = a => { const i = ORDER.indexOf(a.id); return i < 0 ? 9 : i }, l = [...everyone(), ...missing.map(a => ({ ...a, gone: true }))].sort((a, b) => place(a) - place(b))
-  const state = a => a.gone ? a.needs === 'key' ? 'Add key' : a.needs ? 'Connect' : a.npm ? 'Install' : 'Get it' : a.signedOut ? 'Sign in' : a.id === agent ? 'In use' : ''
-  const act = a => { if (!a.gone && !a.signedOut) return a.id === agent ? turnInto(() => modelSheet(true)) : turnInto(() => useAgent(a.id)); a.needs ? linkSheet(a) : a.gone ? a.npm ? inTerm(a, 'install') : getAgent(a) : inTerm(a, 'login') }
+  if (desk()) return modelSheet(true)
+  const l = agentList(), state = agentState
+  const act = a => { if (!a.gone && !a.signedOut) return a.id === agent ? turnInto(() => modelSheet(true)) : turnInto(() => useAgent(a.id)); needs(a) }
   // The row in the middle is the control: one shape cut in two, who it is and what a tap does.
   const verb = el('b'), cut = el('div', { className: 'wcut' }, el('i'), verb), show = a => { const t = state(a) || 'Use'; if (verb.t === t) return; verb.t = t; verb.classList.toggle('on', t !== 'In use'); verb.replaceChildren(icon(DO[t]), t); if (cut.isConnected && !still()) verb.firstChild.animate([{ transform: 'scale(.4)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 300, easing: 'cubic-bezier(.2,.8,.2,1)' }) }
   sheet('Agents', el('div', { className: 'dtop' }, backTo(() => turnInto(() => modelSheet(true)), 'Back to the models')), el('div', { className: 'prov' }, wheel(l, { name: 'Agent', at: Math.max(0, l.findIndex(a => a.id === agent)), cut, turn: show, tap: act, row: a => [face(a.id), el('b', { textContent: a.name }), el('small', { textContent: state(a) })] })))
@@ -129,19 +178,61 @@ function linkSheet(a) {
     try { if (local) { await req('llama', { url: f.value.trim() || f.placeholder, key: '' }); await req('probe', { agent: a.id }) } else { if (!f.value.trim()) throw new Error('Paste your key first'); await req('deepseek', { key: f.value }) } } catch (e) { go.disabled = false; err.textContent = e.message; return }
     if (f.isConnected) { f.blur(); useAgent(a.id) }
   }); f.onkeydown = e => { if (e.key === 'Enter') end.go.click() }
-  sheet(a.name, face(a.id, 'stand'), el('p', { textContent: local ? 'Start llama-server with a model on this machine, or give the address of another one.' : 'Paste a key from platform.deepseek.com. It is kept on this machine only. Your messages, and the files DeepSeek reads for you, go to DeepSeek’s servers.' }), f, err, end)
+  const show = desk() ? duo.bind(null, a) : sheet.bind(null, a.name, face(a.id, 'stand'))
+  show(el('p', { textContent: local ? 'Start llama-server with a model on this machine, or give the address of another one.' : 'Paste a key from platform.deepseek.com. It is kept on this machine only. Your messages, and the files DeepSeek reads for you, go to DeepSeek’s servers.' }), f, err, end)
 }
-// A chat stays with its agent, so another agent means a new chat in the same folder. What you typed stays.
-function useAgent(k) {
-  if (k === agent) { if (A()) probe(); return }
-  facesWas = new Map([...document.querySelectorAll('.agrow .ag')].map(b => [b.k, b.offsetWidth]))
-  used(k); store.set('agent', k); if (id) { const text = T.value; store.set('cwd', short(cwd)); newChat(); if (text && !T.value) { T.value = text; grow() } toast(`New chat with ${agentName(k).replace('claude', 'Claude')}`) } else { agent = k; picked = false; picks(); commands = []; matchVs(); probe(); hello(); }
-  paint(); modelSheet(true)
+// A chat stays with its agent, so in a chat another agent is first a question (`handSheet`). On the start page it is simply the agent for the next chat.
+// `quiet`: from a page of its own, so the model panel stays closed.
+function useAgent(k, quiet) {
+  settle(); if (k === agent) { if (A()) probe(); return }
+  if (id) { if (hand && k !== hand.k0) take2(k); else if (hand) { letGo(); return quiet ? 0 : modelSheet(true) } else return handSheet(k); return quiet ? 0 : modelSheet(true) }
+  following = true          // the panel is drawn once, at the end
+  facesWas = new Map([...document.querySelectorAll('.agrow .ag')].map(b => [b.k, [b.offsetLeft, b.offsetWidth]]))
+  used(k); store.set('agent', k); agent = k; picked = false; picks(); commands = []; matchVs(); probe(); requestAnimationFrame(() => setTimeout(helloAs))          // the page behind the panel changes a moment later, so the panel answers at once
+  paint(); following = false; if (!quiet) modelSheet(true)
 }
+// ---------- going on with another agent ----------
+// `hand`: this chat is still on the screen, but the next message goes to another agent, in a new chat that takes this one along. Until then nothing
+// has happened: the chat, its agent and its settings are as they were, and `letGo` brings them back.
+let hand = null
+const callIt = k => k === 'claude' ? 'Claude' : agentName(k)
+// A line of the last reply, so you see what goes along.
+function lastLine() {
+  const m = [...$('log').querySelectorAll('.msg>.md')].pop(), n = m && [...m.children].find(x => !x.matches('pre,.pre,hr') && x.textContent.trim().length > 3), u = [...$('log').querySelectorAll('.user')].pop()
+  return ((n?.matches('ul,ol,table') ? n.querySelector('li,td') : n)?.textContent || u?.say || '').replace(/\s+/g, ' ').trim().slice(0, 200)
+}
+const pass = (a, b) => el('span', { className: 'pass' }, face(a, 'still'), icon('M5 12h13M13 7l5 5-5 5'), face(b, 'still'))
+const colorOf = (n, k) => { n.style.setProperty('--ag', petTint(k)); return n }
+function handSheet(k) {
+  const k0 = hand?.k0 || agent, to = callIt(k), half = (what, sub, pic, f) => el('button', { className: 'hhalf', onclick: f }, pic, el('span', {}, el('b', { textContent: what }), el('small', { textContent: sub })))
+  const go = colorOf(el('button', { className: 'hgo', onclick: () => { close(); buzz(12); take2(k) } }, pass(k0, k), el('b', { textContent: `Continue with ${to}` }), el('small', { textContent: 'Your next message takes this chat along' })), k)
+  const show = () => { swap = panel === 'bar'; sheet(`Switch to ${to}`, el('div', { className: 'hand3' }, go, el('div', { className: 'hhalves' },
+    half('New chat', 'Starts empty', face(k), () => { close(); const text = T.value; T.value = ''; used(k); store.set('agent', k); store.set('cwd', short(cwd)); newChat(); if (text && !T.value) { T.value = text; grow(); paint() } }),
+    half('Stay here', `Keep ${callIt(k0)}`, face(k0), () => { close(); letGo() })))) }
+  panel === 'bar' ? show() : fromBar('hand', show)
+}
+function take2(k) {
+  const was = hand?.was || { mode, model, effort, fast, think, picked, commands, cmdErr }, k0 = hand?.k0 || agent
+  following = true; hand = { from: id, k0, k, was, line: lastLine() }; agent = k; picked = false; picks(); commands = []; probe(); drawHand(); paint(); following = false
+}
+function letGo() {
+  if (!hand) return; const { k0, was } = hand; hand = null; following = true; agent = k0; ({ mode, model, effort, fast, think, picked, commands, cmdErr } = was); drawHand(); drawCmds(); paint(); following = false
+}
+function drawHand() {
+  const n = $('hand'), put = () => { n.hidden = !hand; if (!hand) return n.replaceChildren()
+    const x = el('button', { className: 'ic', onclick: () => { buzz(8); letGo() } }, icon('M6 6l12 12M18 6L6 18')); x.setAttribute('aria-label', `Stay with ${callIt(hand.k0)}`)
+    n.replaceChildren(colorOf(el('button', { className: 'hcarry', onclick: () => handSheet(hand.k) }, pass(hand.k0, hand.k), el('span', {}, el('b', { textContent: 'Takes this chat along' }), el('small', { textContent: hand.line }))), hand.k), x) }
+  if (!hand && n.hidden) return; begun ? flow(put) : put(); slim()
+}
+// The first thing in a chat that was taken over: where it came from. A tap opens the chat before it.
+const handItem = i => colorOf(el('button', { className: 'hfrom', onclick: () => openChat(i.from) }, pass(i.agent, agent), el('span', {}, el('b', { textContent: `From ${i.name}: ${i.title}` }), i.line ? el('small', { textContent: i.line }) : null)), agent)
+
 const inTerm = (a, what) => { close(); M.newTerm({ agent: a.id, what }) }
 function getAgent(a) {
-  sheet(a.name, el('p', { textContent: a.npm ? 'It is not on this machine yet. Pocket opens a terminal and installs it for your user with npm. Then come back here and tap it.' : `It is not on this machine yet. Install it from ${a.site || 'its website'}, then come back here.` }),
-    a.npm ? cutBar('Install', 'Install', () => inTerm(a, 'install')) : cutBar('Get it', '', null))
+  const show = desk() ? duo.bind(null, a) : sheet.bind(null, a.name, face(a.id, 'stand'))
+  if (!a.cmd) return show(el('p', { textContent: a.no || `${a.name} is not on this machine, and Pocket does not know how to install it here.` }), cutBar('Get it', '', null))
+  const cmd = el('button', { className: 'acmd', title: 'Copy', onclick: () => copyText(a.cmd) }, el('code', { textContent: a.cmd }), icon('M9 9h10v10H9zM5 15V5h10'))
+  show(el('p', { textContent: `${a.name} is not on this machine yet. This command installs it here. Pocket types it into a terminal; it runs when you press Enter.` }), cmd, cutBar('Install', 'Open the terminal', () => inTerm(a, 'install')))
 }
 
 // ---------- connection ----------
@@ -196,18 +287,20 @@ const on = {
     if (tried || pics.length || files.length || pending) toast('Pocket was updated. Reload the page.'); else { store.set('draft.' + (id || 'new'), T.value); location.reload() }
   },
   re(m) { const w = waits.get(m.r); if (!w) return; waits.delete(m.r); m.error ? w.no(new Error(m.error)) : w.ok(m.data) },
-  list(m) { list = m.list; listed(); store.set('homeList', [...list].filter(s => !s.archived).sort((a, b) => b.at - a.at).slice(0, 12).map(s => ({ ...s, asks: 0, busy: false, jobs: 0, where: undefined }))); const r = list.find(x => x.id === id); if (r) { title = r.title; where = r.where } drawList(); drawHome(); homeUsage(); paint() },
+  list(m) { list = m.list; listed(); $('mapb').lastElementChild.textContent = list.filter(s => s.busy || s.jobs || s.asks).length || ''; store.set('homeList', [...list].filter(s => !s.archived).sort((a, b) => b.at - a.at).slice(0, 12).map(s => ({ ...s, asks: 0, busy: false, jobs: 0, where: undefined }))); const r = list.find(x => x.id === id); if (r) { title = r.title; where = r.where } drawList(); drawHome(); homeUsage(); paint() },
   models(m) { models = withOld(m.models); store.set('models', models); matchVs(); paint() },
   vscode(m) { vs = m.vscode; vsAt = m.at; matchVs(); paint() },
-  agents(m) { const was = newAgent(); const mine = JSON.stringify(A()), row = JSON.stringify([agents.map(a => a.id), missing]); agents = m.agents; missing = m.missing || []; hasClaude = m.claude; store.set('agents', agents); if (!id && was !== newAgent() && !$('text').value) newChat(false); else { drawList(); if (!id) hello(); paint() }
-    if (panel && document.querySelector('.agrow')?.isConnected && (JSON.stringify(A()) !== mine || JSON.stringify([agents.map(a => a.id), missing]) !== row)) settled(() => { if (panel && document.querySelector('.agrow')) modelSheet(true) }) },
+  agents(m) { following = true; const mine = JSON.stringify(A()), row = JSON.stringify([agents.map(a => a.id), missing]); try { const was = newAgent(); agents = m.agents; missing = m.missing || []; hasClaude = m.claude; store.set('agents', agents); if (!id && was !== newAgent() && !$('text').value) newChat(false); else { drawList(); if (!id && (!$('log').querySelector('.hello') || !$('log').querySelector('.wag') !== !(agents.length || missing.length))) hello(); paint() } } finally { following = false }; AG.fresh()
+    if (panel && document.querySelector('.agrow,.duo:not(.other)')?.isConnected && (JSON.stringify(A()) !== mine || JSON.stringify([agents.map(a => a.id), missing]) !== row)) settled(() => { if (panel && document.querySelector('.agrow,.duo:not(.other)')) modelSheet(true) }) },
   open(m) {
+    // The message has gone to the other agent: here is its chat. The one before keeps its place in the history and in the list.
+    if (hand && m.id !== id && pending?.m.from) { store.set('draft.' + id, ''); hand = null; drawHand(); used(agent); store.set('agent', agent); id = m.id; title = ''; marks = []; owed = null; shownChat = null; stick = true; picked = true; history.pushState({ chat: 1 }, '', '#' + id); drawList() }
     if (pending && !id) { id = m.id; history.replaceState({ chat: 1 }, '', '#' + id) }
     else if (m.id !== id && !pending) return
     else if (m.id !== id) { id = m.id; history.replaceState({ chat: 1 }, '', '#' + id) }
     const keep = $('scroll').scrollHeight - $('scroll').scrollTop, was = stick
-    if ((m.agent || 'claude') !== agent) { agent = m.agent || 'claude'; picks() }
-    cwd = m.cwd || cwd; st = m.state; if (A() && !st.live && st.last) { model = st.last.model; effort = st.last.effort } where = m.where; take(m.state); matchVs(); if (m.commands.length) commands = m.commands; else probe(); asks = m.asks; where = m.where; partial = null; liveEl = null
+    if (!hand && (m.agent || 'claude') !== agent) { agent = m.agent || 'claude'; picks() }
+    cwd = m.cwd || cwd; st = m.state; if (A() && !hand && !st.live && st.last && !picked) { model = st.last.model; effort = st.last.effort } where = m.where; if (!st.live) owed = null; else if (owed) owe({ t: 'mode', mode }, tuned()); take(m.state); matchVs(); if (hand) hand.was.commands = m.commands; else if (m.commands.length) commands = m.commands; else probe(); asks = m.asks; where = m.where; partial = null; liveEl = null
     jobs = m.jobs || []; pinNew = false; loaded = m.items.length; tools.clear(); $('log').replaceChildren(); $('live').replaceChildren(); tail()
     if (m.more) $('log').append(el('button', { className: 'more', textContent: `Show earlier (${m.more})`, onclick: () => { stick = false; tx({ t: 'open', id, limit: loaded + 300 }) } }))
     quietAdd = true; try { add(m.items) } finally { quietAdd = false; pinNew = true } drawJobs()
@@ -222,7 +315,7 @@ const on = {
   partial(m) { if (m.id === id) { endPartial(); if (m.partial) startPartial(m.partial) } },
   delta(m) { if (m.id === id && partial) { partial.text += m.d; queueDraw() } },
   state(m) { if (m.id !== id) return; if (st.busy && !m.busy) for (const u of $('log').querySelectorAll('.user')) u.past = true; st = m; take(m); if (!m.busy) { endPartial(); for (const t of tools.values()) t.classList.remove('run') } paint() },
-  commands(m) { if (m.id === id) commands = m.commands },
+  commands(m) { if (m.id === id) hand ? hand.was.commands = m.commands : commands = m.commands },
   key(m) { pushKey = m.key; keepPush() },
   subscribed(m) { if (m.test) toast('Test sent. It should arrive in a few seconds.') },
   ask(m) { if (m.id === id) { if (panel === 'bar') close(); asks.push(m.ask); drawAsks(); buzz(60) } },
@@ -236,10 +329,14 @@ const on = {
   },
   error(m) { if (pending && pending.n === m.n) failSend(m.text); else toast(m.text) },
 }
-const take = s => { if (s.live) { mode = s.mode; model = s.model; effort = s.effort; fast = s.fast; think = s.think } }
+// A pick of yours shows at once. Until the server has it, what the server says is older than the pick, so it does not count. `owed` is that pick.
+let owed = null, owedT
+function owe(...l) { owed = Math.random().toString(36).slice(2); clearTimeout(owedT); owedT = setTimeout(function late() { if (!up) return owedT = setTimeout(late, 5e3); owed = null; take(st); paint() }, 12e3); l.forEach((m, i) => tx({ ...m, id, by: i === l.length - 1 ? owed : '' })) }
+const tuned = () => ({ t: 'tune', model, effort, fast, think })
+const take = s => { if (!s.live) return; if (owed) { if (s.by !== owed) return; owed = null; clearTimeout(owedT) } if (hand) return void Object.assign(hand.was, { mode: s.mode, model: s.model, effort: s.effort, fast: s.fast, think: s.think }); mode = s.mode; model = s.model; effort = s.effort; fast = s.fast; think = s.think }
 const picks = () => { if (A()) { const p = store.get('pick.' + agent, {}); mode = p.mode || 'default'; model = p.model || ''; effort = p.effort || ''; fast = false; think = true; return } mode = store.get('mode', 'default'); model = store.get('model', ''); effort = store.get('effort', ''); fast = store.get('fast', false); think = store.get('think', true) }
 let cmdErr = ''
-async function probe() { const c = cwd; cmdErr = ''; if (A()) { commands = []; drawCmds(); if (!id || !A().models.length) req('probe', { cwd: c, agent }).catch(e => { cmdErr = e.message; if (!id) toast(e.message) }); return } try { const r = await req('probe', { cwd: c }); if (c === cwd && !(st.live && commands.length)) commands = r } catch (e) { if (c === cwd) cmdErr = e.message; if (c === cwd && /^No such folder/.test(e.message) && c !== '~') { toast(`${short(c)} is gone, so new chats start in your home folder`); cwd = '~'; store.set('cwd', '~'); if (!id) hello(); paint(); return probe() } } if (c === cwd) { drawCmds(); menuDraw?.() } }
+async function probe() { const c = cwd; cmdErr = ''; if (A()) { commands = []; drawCmds(); if (!id || hand || !A().models.length) req('probe', { cwd: c, agent }).catch(e => { cmdErr = e.message; if (!id) toast(e.message) }); return } try { const r = await req('probe', { cwd: c }); if (c === cwd && !A() && !(st.live && !hand && commands.length)) commands = r } catch (e) { if (c === cwd) cmdErr = e.message; if (c === cwd && /^No such folder/.test(e.message) && c !== '~') { toast(`${short(c)} is gone, so new chats start in your home folder`); cwd = '~'; store.set('cwd', '~'); if (!id) hello(); paint(); return probe() } } if (c === cwd) { drawCmds(); menuDraw?.() } }
 const failSend = t => { pending = null; paint(); toast(t) }
 // Popovers sit in the browser's top layer, so a message also shows over Settings and other panels. Opened again each time to be the topmost.
 const onTop = n => { try { if (n.matches(':popover-open')) n.hidePopover(); n.showPopover() } catch {} }
@@ -353,6 +450,7 @@ function add(items) {
       b.onclick = () => { if (getSelection().toString()) return; if (b.classList.contains('stuck')) { b.classList.add('ease'); b.classList.toggle('open'); drawPin(); return void setTimeout(() => b.classList.remove('ease'), 420) } b.classList.contains('long') ? b.classList.remove('long') : userSheet(i) }
       turn = el('div', { className: 'turn' }); log.append(turn); put(b); if (i.at) put(el('time', { className: 'when', textContent: clock(i.at) }))
     } else if (i.k === 'text') put(reply1(i))
+    else if (i.k === 'hand') { turn = null; put(handItem(i)) }
     else if (i.k === 'note') put(el('div', { className: 'note' + (i.err ? ' err' : ''), textContent: i.text }))
     else if (i.k === 'think') put(el('details', { className: 'think', open: depth() === 'all' }, el('summary', {}, el('span', { textContent: 'Thought' })), el('div', { textContent: i.text })))
     else if (i.k === 'tool') {
@@ -432,6 +530,12 @@ const ago = t => { const m = Math.max(0, Math.round((Date.now() - t) / 60000)); 
 let askInstall = null
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); askInstall = e; drawHome() })
 addEventListener('appinstalled', () => { askInstall = null; store.set('pinned', true); drawHome() })
+// Another agent on the start page: only its figure and its name change. The rest stays where it is.
+function helloAs() {
+  const hi = $('log').querySelector('.hi'), wag = $('log').querySelector('.wag'); if (!hi || !wag) return hello()
+  const a = face(agent, 'stand'), b = face(agent), name = el('span', {}, el('small', { textContent: 'With' }), who()); hi.firstChild.replaceWith(a); wag.replaceChildren(b, name); wag.setAttribute('aria-label', `Agent: ${who()}`)
+  if (still()) return; for (const n of [a, b]) n.animate([{ scale: .55, opacity: .2 }, { scale: 1, opacity: 1 }], { duration: 340, easing: GLIDE }); name.animate([{ opacity: .2 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' })
+}
 function hello() {
   const h = new Date().getHours()
   $('log').replaceChildren(el('div', { className: 'hello' }, el('div', { className: 'hi' }, face(agent, 'stand'), el('h1', { textContent: h < 5 ? 'Up late?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening' })),
@@ -450,19 +554,19 @@ function drawHome() {
     return idOf(s.id, 'button', { className: 'hrow', onclick: () => openChat(s.id) }, d || null, el('span', { className: 'ht' }, el('b', { textContent: s.title }), el('small', { textContent: [s.asks ? 'Waiting for you' : s.busy ? 'Working' : s.unread && !s.jobs ? 'New reply' : '', s.jobs ? `${s.jobs} task${s.jobs > 1 ? 's' : ''} running` : '', s.agent ? agentName(s.agent) : '', short(s.cwd), s.where ? `in ${s.where}` : ''].filter(Boolean).join(' · ') })), el('time', { textContent: ago(s.at) })) }
   const sec = (t, kids, cls = '') => kids.length ? el('section', { className: 'hsec ' + cls }, el('h3', { textContent: t }), el('div', { className: 'hcard' }, ...kids)) : null
   const dirs = [...new Set(all.map(s => s.cwd))].slice(0, 6).map(d => el('button', { className: 'hrow', onclick: () => { cwd = d; store.set('cwd', short(d)); commands = []; probe(); hello(); paint(); if (matchMedia('(hover:hover) and (pointer:fine)').matches) T.focus() } }, icon('M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'), el('span', { className: 'ht' }, el('b', { textContent: short(d).split('/').pop() || '/' }), el('small', { textContent: short(d) })), short(d) === short(cwd) ? el('em', { textContent: 'Selected' }) : null))
-  const u = store.get('usage', null), lim = (u?.limits || []).map(l => el('div', { className: 'hlim' }, el('div', {}, el('span', { textContent: l.name }), el('b', { textContent: Math.round(l.percent) + '%' })), bar(l.percent), l.resets ? el('small', { textContent: 'Resets ' + clock(l.resets) }) : null))
+  const lim = M.limits(null)
   const code = location.pathname.includes('/proxy/') ? location.pathname.split('/proxy/')[0] + '/' : location.pathname.startsWith('/pocket/') ? '/code/' : '', act = (d, t, f) => el('button', { className: 'hact', onclick: f }, icon(d), t)
   const acts = el('div', { className: 'hacts' }, act('M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'Files', openFiles), code ? act('M8 7l-5 5 5 5M16 7l5 5-5 5', 'VS Code', () => open(code, '_blank', 'noopener')) : null, act('M5 7l5 5-5 5M12 18h7', 'Terminal', () => M.openTerm()))
   const app = matchMedia('(display-mode:standalone)').matches || navigator.standalone, ios = /iPhone|iPad/.test(navigator.userAgent)
   const pin = !app && !store.get('pinned', false) && (askInstall || ios) ? el('div', { className: 'hcard hpin' }, el('span', { className: 'ht' }, el('b', { textContent: 'Pin Pocket to this device' }), el('small', { textContent: askInstall ? 'It opens in its own window, with its own icon' : 'Tap Share, then Add to Home Screen' })), askInstall ? btn('pri', 'Pin', async () => { const e = askInstall; askInstall = null; e.prompt(); if ((await e.userChoice).outcome === 'accepted') store.set('pinned', true); drawHome() }) : null, btn('mini', 'Not now', () => { store.set('pinned', true); drawHome() })) : null
-  fill(box, [...(!calm ? [acts] : [pin, acts, sec('Needs you', need.map(row), 'hot'), sec('Working now', busy.map(row)), sec('Usage', lim, 'use'), el('div', { className: 'hgrid' }, ...[sec('Continue', rest.map(row)), el('div', {}, ...[sec('Start in a folder', dirs), ].filter(Boolean))].filter(Boolean))]).filter(Boolean)])
+  fill(box, [...(!calm ? [acts] : [pin, acts, sec('Needs you', need.map(row), 'hot'), sec('Working now', busy.map(row)), lim.length ? el('section', { className: 'hsec use' }, h3('Usage'), el('div', { className: 'slims' }, ...lim)) : null, el('div', { className: 'hgrid' }, ...[sec('Continue', rest.map(row)), el('div', {}, ...[sec('Start in a folder', dirs), ].filter(Boolean))].filter(Boolean))]).filter(Boolean)])
   fitHome()
 }
 // Plan limits take a moment to read, so the last values stay on screen meanwhile.
 let usageBusy = false
 async function homeUsage(any) {
   if (usageBusy || !up || !any && !$('homeIn') || Date.now() - (store.get('usage', null)?.at || 0) < 5 * 60e3) return
-  usageBusy = true; try { const u = await req('usage', { cwd }); store.set('usage', { at: Date.now(), limits: u.limits }); drawHome(); if ($('set').open && inCc() && setPage === 'quick') redraw(); M.drawStats() } catch {} usageBusy = false
+  usageBusy = true; try { const u = await req('limits', { cwd }); store.set('usage', { at: Date.now(), limits: u.limits }); drawHome(); if ($('set').open && inCc() && setPage === 'quick') redraw(); M.drawStats() } catch {} usageBusy = false
 }
 setInterval(() => { if (!document.hidden && $('homeIn')) { drawHome(); homeUsage() } }, 60e3)
 const short = p => String(p || '').replace(/^\/home\/[^/]+(?=\/|$)/, '~')
@@ -527,7 +631,7 @@ function moved(draw) {
   for (const [k, { n, x, y, w }] of at()) {
     const o = was.get(k); if (!o || Math.abs(o.y - y) > 1600) continue; const f = {}, t = {}; if (o.x !== x || o.y !== y) { f.translate = `${o.x - x}px ${o.y - y}px`; t.translate = '0 0' }
     // A tile that becomes the head of its project grows to it, and the other way round.
-    if (o.w !== w) { f.width = o.w + 'px'; t.width = w + 'px' }; if (Object.keys(f).length) n.animate([f, t], { duration: 520, easing: GLIDE })
+    if (o.w !== w) { f.width = o.w + 'px'; t.width = w + 'px' }; if (Object.keys(f).length) n.animate([f, t], { duration: 420, easing: GLIDE })
   }
 }
 function row(s, small, plain) {
@@ -542,7 +646,7 @@ function grouped(l) {
   const block = (key, p, name, all, rows, on, tap, more) => {
     const top = key === 'need' || key === 'work', fresh = all.filter(s => s.unread).length, k = tint(p, all[0].look), grey = !p || k.h < 0, edit = p && all[0].look ? () => projectSheet(p) : null, drop = born === p || born === true
     const h = idOf(key, 'div', { className: 'ph' + (grey ? ' none' : '') + (top ? ' ' + key : '') + (on ? ' on' : '') + (born === true ? ' in' : '') }, tap ? el('button', { className: 'phit', onclick: () => { if (!pressed) tap() }, ariaLabel: `${name}, ${all.length} chat${all.length > 1 ? 's' : ''}`, ariaExpanded: String(on) }) : null,
-      el('span', { className: 'pname' }, el('b', {}, ...name.split(/(?<=[-_.])/).flatMap((w, i) => i ? [el('wbr'), w] : [w])), el('small', { textContent: [`${all.length} chat${all.length > 1 ? 's' : ''}`, top ? '' : ago(Math.max(...all.map(s => s.at)))].filter(Boolean).join(' · ') })), fresh && !on ? shape('sunny', String(fresh), 'new') : null, on && edit ? el('button', { className: 'ic', onclick: edit, ariaLabel: `Name and colour of ${name}` }, icon('M5 12h.01M12 12h.01M19 12h.01')) : null, tap ? el('span', { className: 'pgo' }, icon('M7 10l5 5 5-5')) : null)
+      el('span', { className: 'pname' }, el('b', {}, ...name.split(/(?<=[-_.])/).flatMap((w, i) => i ? [el('wbr'), w] : [w])), el('small', { textContent: [`${all.length} chat${all.length > 1 ? 's' : ''}`, top ? '' : ago(Math.max(...all.map(s => s.at))).replace(/^(\d+) (m|h|d)(in)?$/, '$1$2')].filter(Boolean).join(' · ') })), fresh && !on ? shape('sunny', String(fresh), 'new') : null, on && edit ? el('button', { className: 'ic', onclick: edit, ariaLabel: `Name and colour of ${name}` }, icon('M5 12h.01M12 12h.01M19 12h.01')) : null, tap ? el('span', { className: 'pgo' }, icon('M7 10l5 5 5-5')) : null)
     wear(h, k); h.style.setProperty('--n', out.filter(n => n.classList.contains('ph')).length); h.edit = edit; out.push(h); if (!on) return
     const kids = [...rows, more].filter(Boolean); kids.forEach((n, i) => { n.classList.add('pj'); if (grey) n.classList.add('none'); else wear(n, k); if (top) n.classList.add(key); n.style.setProperty('--n', Math.max(0, i - bornAt)); if (drop && i >= bornAt) n.classList.add('in'); if (i === kids.length - 1) n.classList.add('end') }); out.push(...kids)
   }
@@ -611,7 +715,7 @@ $('fold').onclick = () => fold(true)
 addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b' && roomy.matches && !document.querySelector('dialog[open]')) { e.preventDefault(); fold(!document.documentElement.classList.contains('slim'), false) } })
 $('menu').onclick = () => roomy.matches ? fold(false) : side(true); $('scrim').onclick = () => { const over = document.documentElement.classList.contains('mob') && document.body.classList.contains('side'); side(false); if (!wide.matches && !over) showFiles(false) }
 
-function reset() { jobs = []; drawJobs();  shownChat = null; picked = false;  store.set('draft.' + (id || 'new'), $('text').value); asks = []; commands = []; tools.clear(); partial = null; st = {}; where = null; loaded = 0; stick = true; pics = []; files = []; marks = []; $('cards').replaceChildren(); $('live').replaceChildren(); drawPics() }
+function reset() { hand = null; drawHand(); jobs = []; drawJobs();  settle(); shownChat = null; picked = false; owed = null;  store.set('draft.' + (id || 'new'), $('text').value); asks = []; commands = []; tools.clear(); partial = null; st = {}; where = null; loaded = 0; stick = true; pics = []; files = []; marks = []; $('cards').replaceChildren(); $('live').replaceChildren(); drawPics() }
 function openChat(to, push = true) {
   M?.chat()
   reset(); id = to; title = list.find(x => x.id === to)?.title || ''; agent = list.find(x => x.id === to)?.agent || 'claude'; picks(); clearNotes()
@@ -644,14 +748,15 @@ const parts = b => { const q = b.getBoundingClientRect(), m = new Map(); if (sti
 function glide(b, was) {
   if (!was.size) return; for (const g of b.querySelectorAll('.ghost')) g.remove()
   const now = parts(b), z = b.currentCSSZoom || 1, o = { duration: FLOW.duration, easing: GLIDE }
-  for (const [n, r] of now) { const a = was.get(n); if (!a) n.animate([{ opacity: 0 }, { opacity: 0, offset: .25 }, { opacity: 1 }], { duration: 350 }); else if (Math.abs(a.x - r.x) + Math.abs(a.y - r.y) > 1) n.animate([{ transform: `translate(${(a.x - r.x) / z}px,${(a.y - r.y) / z}px)` }, { transform: 'none' }], o) }
+  for (const [n, r] of now) { const a = was.get(n); if (!a) n.animate([{ opacity: 0 }, { opacity: 0, offset: .25 }, { opacity: 1 }], { duration: 280 }); else if (Math.abs(a.x - r.x) + Math.abs(a.y - r.y) > 1) n.animate([{ transform: `translate(${(a.x - r.x) / z}px,${(a.y - r.y) / z}px)` }, { transform: 'none' }], o) }
   for (const [n, a] of was) if (!now.has(n) && n.isConnected && !n.hidden) { const g = n.cloneNode(true); g.removeAttribute('id'); g.classList.add('ghost'); g.inert = true; Object.assign(g.style, { left: a.x / z + 'px', bottom: -(a.y + a.h) / z + 'px', width: a.w / z + 'px', height: a.h / z + 'px' }); b.append(g); g.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: 'forwards' }).onfinish = () => g.remove() }
 }
 // The box gets its new size at once, and only a cut edge moves over it. So nothing inside is laid out again on the way, and it stays smooth.
-// The curve is that of a heavy spring that does not swing: it starts from rest, is quick early, and comes in very softly.
-const GLIDE = CSS.supports('transition-timing-function', 'linear(0,1)') ? (x => `linear(${Array.from({ length: 41 }, (_, i) => +(x(i / 40) / x(1)).toFixed(4)).join()})`)(t => 1 - (1 + 8 * t) * Math.exp(-8 * t)) : 'cubic-bezier(.3,.3,.1,1)'
-document.documentElement.style.setProperty('--glide', GLIDE)
-const FLOW = { duration: 520, easing: GLIDE, fill: 'forwards' }
+// The curve is logarithmic: every moment covers the same share of the way that is left, so it answers at once and comes in very softly. The second
+// term is a ramp of about two frames, or the first picture would be a jump. All larger movements use it, in CSS as --glide and --soft.
+const GLIDE = CSS.supports('transition-timing-function', 'linear(0,1)') ? (x => `linear(${Array.from({ length: 41 }, (_, i) => +(x(i / 40) / x(1)).toFixed(4)).join()})`)(t => 1 - (22 * Math.exp(-6 * t) - 6 * Math.exp(-22 * t)) / 16) : 'cubic-bezier(.16,.8,.2,1)'
+for (const v of ['--glide', '--soft']) document.documentElement.style.setProperty(v, GLIDE)
+const FLOW = { duration: 420, easing: GLIDE, fill: 'forwards' }
 const settled = f => flowing ? setTimeout(() => settled(f), 60) : f()
 // An open panel lies over the page: the shade behind the bar keeps the size of the bar.
 const over = tall => { const b = $('box'), bare = panel === 'bar' || closingBar || [...b.parentElement.children].every(x => x === b || !x.offsetHeight), h = bare ? [$('dock'), $('cmds')].reduce((n, x) => n + (x.offsetHeight && x.offsetHeight + (parseFloat(getComputedStyle(x).marginBottom) || 0)), 0) : 0; b.style.marginTop = h || tall ? -(h + (tall || 0)) + 'px' : '' }
@@ -675,7 +780,7 @@ let sheetNow = '', fading = null, swap = false
 // The fade of a closing panel must never outlive it: another panel may open before it is over.
 const unfade = () => { fading?.cancel(); fading = null }
 function sheet(t, ...kids) {
-  sheetNow = t
+  settle(); sheetNow = t
   menuDraw = null; kids = kids.filter(Boolean); closing = false
   if (inBar || panel === 'bar') {
     const same = panel === 'bar' && $('dockhead').dataset.t === t, x = el('button', { className: 'ic', onclick: close }, icon('M6 6l12 12M18 6L6 18')); x.setAttribute('aria-label', 'Close')
@@ -687,6 +792,7 @@ function sheet(t, ...kids) {
   }
 }
 function close() {
+  settle()
   if ($('set').open) $('set').close()
   if (panel === 'page') { panel = null; if ($('sheet').open) $('sheet').close() }
   // Another panel may follow in the same tap, so the bar only shrinks if none does.
@@ -696,7 +802,7 @@ function shrink() {
   closing = false; panel = null; menuDraw = null
   if ($('dock').contains(document.activeElement)) document.activeElement.blur()
   const d = $('dock'); d.classList.remove('in', 'swap'); d.classList.add('out'); closingBar = true
-  const fade = still() ? null : () => d.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: 'ease-out', fill: 'forwards' }); unfade()
+  const fade = still() ? null : () => d.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 210, easing: 'ease-out', fill: 'forwards' }); unfade()
   flow(() => document.body.classList.remove('docked'), () => { closingBar = false; unfade(); d.hidden = true; d.classList.remove('out'); $('dockhead').replaceChildren(); $('dockin').replaceChildren(); delete $('dockhead').dataset.t }, () => { d.hidden = true; const h = $('box').offsetHeight; d.hidden = false; fading = fade?.(); return h })
 }
 const fromBar = (name, f) => { if (panel === 'bar' && $('dockhead').dataset.from === name) return close(); afterKeys(() => { inBar = true; try { f() } finally { inBar = false } $('dockhead').dataset.from = name }) }
@@ -708,17 +814,24 @@ const shut = () => Object.assign(btn('sec', 'Close', close), { shut: true })
 const opt = (t, d, sel, f) => { const b = el('button', { className: 'opt', onclick: () => { close(); f() } }, t, d ? el('small', { textContent: d }) : null); b.setAttribute('aria-pressed', sel); return b }
 const modeSheet = () => sheet('Permissions', ...Object.entries(modes()).map(([k, [t, d]]) => opt(t, d, k === mode, () => k === 'bypassPermissions' && mode !== k ? askBypass() : setMode(k))))
 $('mode').onclick = () => fromBar('mode', modeSheet)
-function setMode(k) { mode = k; if (A()) keepPick(); else if (k !== 'bypassPermissions') store.set('mode', k); if (st.live) tx({ t: 'mode', id, mode: k }); paint() }
+function setMode(k) { mode = k; if (A()) keepPick(); else if (k !== 'bypassPermissions') store.set('mode', k); if (st.live && !hand) owe({ t: 'mode', mode: k }); paint() }
 function askBypass() { sheet('Turn on Bypass?', el('p', { textContent: who() + ' will run any command and change any file on this box without asking, including deleting things or pushing code. Text in a web page or file could also trick it into doing harm. It stays on for this chat until you change it.' }), btn('sec danger', 'Turn on for this chat', () => { close(); setMode('bypassPermissions') }), btn('pri', 'Cancel', close)) }
-const EFFORT = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
+const EFFORT = { none: 'None', off: 'Off', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
 const info = v => mods().find(m => (m.value === 'default' ? '' : m.value) === v) || (v ? mods().find(m => m.full === v && m.value !== 'default') : undefined)
+// The list to choose from, and the row in it for the model in use. A model that the list does not have (any more) gets a row of its own:
+// a picker that points at another model than the one in use would be wrong.
+const rowOf = l => { const at = f => l.findIndex(f), i = at(x => (x.value === 'default' ? '' : x.value) === model); return i >= 0 ? i : at(x => x.full && x.value !== 'default' && x.full === (model || info('')?.full)) }
+const withMine = l => !model || rowOf(l) >= 0 ? l : [...l, { value: model, name: nice(model), description: 'Not in the list now', efforts: effort ? [effort] : [] }]
+const choices = () => { const l = A() ? mods() : models.filter(x => x.value !== 'default'); return model || rowOf(l) >= 0 ? withMine(l) : mods() }
+const sigOf = l => l.map(x => x.value + ':' + x.name).join()
 // A readable name for a model that is not in the list: claude-opus-5-5 is Opus 5.5.
 const nice = m => { const x = String(m).match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-|$)/); return x ? `${x[1][0].toUpperCase() + x[1].slice(1)} ${x[2]}${x[3] ? '.' + x[3] : ''}` : m }
 const toggle = (t, d, on, f, off) => { const b = el('button', { className: 'tog', disabled: !!off, onclick: () => f(!on) }, el('span', {}, t, d ? el('small', { textContent: d }) : null), el('i')); b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', on); return b }
 const keepOpen = (t, d, sel, f) => { const b = opt(t, d, sel, () => {}); b.onclick = f; return b }
 let picked = false
-function tune(ch, quiet) {
-  const before = model
+// A wheel that still turns and a slider just let go have chosen already. Whoever goes on before they rest calls `settle`, so the choice is never lost.
+const soon = new Set(), settle = () => { for (const f of [...soon]) { soon.delete(f); f() } }
+function tune(ch) {
   if ('model' in ch) { model = ch.model; if (!('effort' in ch) && !A() && matching()) effort = vsEffort(model) || effort }
   if ('effort' in ch) effort = ch.effort
   if ('fast' in ch) fast = ch.fast
@@ -729,57 +842,102 @@ function tune(ch, quiet) {
   if (m && !m.thinkOff) think = true
   picked = true
   if (A()) keepPick(); else if (!matching()) { store.set('model', model); store.set('effort', effort); store.set('fast', fast); store.set('think', think) }
-  if (st.live) tx({ t: 'tune', id, model, effort, fast, think })
-  paint(); if (panel && body().querySelector('.models') && (!quiet || before !== model)) modelSheet()
+  if (st.live && !hand) owe(tuned())
+  paint()
 }
 const SAY = { get '' () { return A() ? 'The agent decides' : 'Claude Code decides' }, low: 'Quick and light', medium: 'Balanced', high: 'For hard problems', xhigh: 'Long and careful', max: 'Slowest, uses the most' }
+// The sky in the effort slider. Ahead of the thumb the stars are quiet. Behind it they burn and stream, and strands of energy run into the thumb.
+// `heat` is the step (0 to 1), `kick` the speed of the thumb. Time runs faster with both, so nothing jumps when they change.
+// The big stars are the places where it stops, one for each of the `n` steps after the first. On a phone all of it is calmer.
+function sky(bar, n) {
+  const calm = desk() ? 1 : .5
+  const cv = el('canvas'), g = cv.getContext('2d'), any = Math.random, lots = (n, f) => Array.from({ length: n }, f)
+  const far = lots(26, (_, i) => ({ x: (i + any()) / 26, y: .14 + .72 * any(), r: 1.1 + 2 * any() ** 2, f: any() * 6.3 })), near = lots(34, () => ({ x: any(), y: .1 + .8 * any(), r: 1.3 + 2.4 * any() ** 2, v: .5 + any(), f: any() * 6.3 }))
+  let bits = [], w = 0, h = 0, pos = 0, goal = 0, heat = 0, want = 0, kick = 0, raf = 0, last = 0, t = 0, held = false, ink = '#fff'
+  const star = (x, y, r) => { g.beginPath(); g.moveTo(x, y - r); for (const [a, b] of [[r, 0], [0, r], [-r, 0], [0, -r]]) g.quadraticCurveTo(x, y, x + a, y + b); g.fill() }
+  const draw = dt => {
+    const was = pos; pos += (goal - pos) * (1 - Math.exp(-dt / (held ? .03 : .1))); if (Math.abs(goal - pos) < .0005) pos = goal; heat += (want - heat) * (1 - Math.exp(-dt / .25)); kick = dt ? Math.max(kick * Math.exp(-dt / .4), Math.min(1, Math.abs(pos - was) / dt * .3)) : 0
+    t += dt * (.4 + heat * 1.3 + kick * 1.6) * (.4 + .6 * calm); bar.style.setProperty('--p', pos.toFixed(4)); if (!w) return
+    const auto = bar.classList.contains('auto'), end = auto ? 0 : h / 2 + pos * (w - h), mid = h / 2; g.clearRect(0, 0, w, h); g.fillStyle = ink
+    for (const s of far) { const x = s.x * w; if (x < end + (auto ? 0 : h / 2)) continue; g.globalAlpha = .16 + .34 * (.5 + .5 * Math.sin(t * 2.2 + s.f)) ** 2; star(x, s.y * h, s.r) }
+    const stop = (i, r) => star(h / 2 + i / n * (w - h), mid, r)
+    for (let i = 0; i <= n; i++) if (auto || h / 2 + i / n * (w - h) > end + 14) { g.globalAlpha = .62; stop(i, 6.5) }
+    if (!auto) {
+      g.save(); g.beginPath(); g.rect(0, 0, end, h); g.clip(); g.fillStyle = g.strokeStyle = '#fff'; g.lineCap = 'round'
+      for (let k = 0, n = 2 + Math.round(heat * 2 * calm); k < n; k++) {
+        g.beginPath(); for (let x = -4; x <= end + 4; x += 4) { const u = Math.max(0, x / end), y = mid + (1 - u ** 4) * Math.min(1, Math.max(0, x) / 70) ** 1.5 * h * (.15 + .2 * heat) * Math.sin(x * (.026 + k * .006) - t * (2.6 + k * .5) + k * 2.1); x < 0 ? g.moveTo(x, y) : g.lineTo(x, y) }
+        g.setLineDash([]); g.lineWidth = 5; g.globalAlpha = (.07 + .07 * heat) * calm; g.stroke(); g.lineWidth = 1; g.globalAlpha = (.2 + .15 * heat) * (.3 + .7 * calm); g.stroke()
+        g.setLineDash([22 + 20 * heat, 74]); g.lineDashOffset = -(t * (95 + k * 22) + k * 41); g.lineWidth = 1.8; g.globalAlpha = (.4 + .5 * heat) * (.3 + .7 * calm); g.stroke()
+      }
+      g.setLineDash([])
+      const v = 16 + (130 * heat + 160 * kick) * calm, many = Math.round((7 + 27 * heat) * calm * Math.min(1, end / w + .2))
+      for (const s of near.slice(0, many)) {
+        s.x += s.v * v * dt / w; let x = s.x * w; if (x > end) { s.x = x > end + 30 ? any() * end / w : 0; s.y = .1 + .8 * any(); x = s.x * w }
+        const u = x / end, y = mid + (s.y * h - mid) * (1 - u ** 5), a = Math.min(1, x / 24) * (.55 + .45 * Math.sin(t * 5 + s.f)), tail = s.v * v * .11
+        if (tail > 4) { g.globalAlpha = a * .4; g.lineWidth = s.r * .45; g.beginPath(); g.moveTo(x - tail, y); g.lineTo(x, y); g.stroke() } g.globalAlpha = a; star(x, y, s.r * (1 + heat * .25))
+      }
+      g.globalAlpha = .95; for (let i = 0; i <= n; i++) if (h / 2 + i / n * (w - h) < end - 14) stop(i, 5.5)
+      g.restore()
+    }
+    bits = bits.filter(b => (b.t += dt) < b.life); g.fillStyle = '#fff'; for (const b of bits) { const u = b.t / b.life; b.x += b.vx * dt * (1 - u); b.y += b.vy * dt * (1 - u); g.globalAlpha = 1 - u; star(b.x, b.y, b.r * (1 - u * .6)) } g.globalAlpha = 1
+  }
+  // It runs only while it is on the page. The battery saver halves its frames; with movement off, it is a picture.
+  const step = now => { if (!cv.isConnected) { raf = 0; return } raf = requestAnimationFrame(step); if (document.body.classList.contains('calm') && now - last < 30) return; draw(Math.min(.05, (now - last) / 1000)); last = now }
+  const wake = () => { if (still()) { pos = goal; heat = want; draw(0) } else if (!raf && cv.isConnected) { last = performance.now(); raf = requestAnimationFrame(step) } }
+  new ResizeObserver(() => { w = bar.offsetWidth; h = bar.offsetHeight; if (!w) return; const d = Math.min(3, devicePixelRatio * (bar.currentCSSZoom || 1)); cv.width = Math.round(w * d); cv.height = Math.round(h * d); g.setTransform(d, 0, 0, d, 0, 0); ink = getComputedStyle(bar).color; draw(0); wake() }).observe(bar)
+  return { cv, go(p, hold) { goal = p; held = !!hold; if (!w) pos = p; wake() }, lit(p) { want = p; if (!w) heat = p; wake() },
+    burst(many) { if (!w || still()) return; for (let i = 0; i < many * calm; i++) { const a = any() * 6.3, v = 50 + 130 * any(); bits.push({ x: h / 2 + goal * (w - h), y: h / 2, vx: Math.cos(a) * v * 1.6, vy: Math.sin(a) * v * .5, r: 2 + 3 * any(), t: 0, life: .45 + .5 * any() }) } } }
+}
 // The effort slider. It follows the finger, then settles on the nearest step.
 function effortBar(m) {
-  const all = m.efforts, n = all.length - 1, name = el('b'), say = el('small'), dots = all.map((_, i) => { const d = el('i', { className: 'dot' }); d.style.setProperty('--at', i / n); return d })
-  const sparks = el('i', { className: 'sparks' }, ...Array.from({ length: 9 }, (_, k) => { const x = el('b'); x.style.setProperty('--sx', (6 + k * 11) % 97 + '%'); x.style.setProperty('--sd', (.9 + (k * 37 % 10) / 10).toFixed(2) + 's'); x.style.setProperty('--sdl', (-(k * 0.29)).toFixed(2) + 's'); return x }))
-  const thumb = el('div', { className: 'thumb' }), rail = el('div', { className: 'rail' }, thumb), bar = el('div', { className: 'eff', tabIndex: 0 }, el('i', { className: 'halo' }), el('div', { className: 'fill' }, el('i', { className: 'flow' }), el('i', { className: 'sheen' }), sparks), ...dots, rail), reset = btn('mini', 'Use default', () => { set(''); save() })
+  const all = m.efforts, n = all.length - 1, name = el('b')
+  const thumb = el('div', { className: 'thumb' }, icon('M12 1.5c.9 7 3.5 9.6 10.5 10.5-7 .9-9.6 3.5-10.5 10.5-.9-7-3.5-9.6-10.5-10.5 7-.9 9.6-3.5 10.5-10.5z')), rail = el('div', { className: 'rail' }, thumb), bar = el('div', { className: 'eff', tabIndex: 0 }), stars = sky(bar, n), reset = btn('mini', 'Use default', () => { set(''); save() })
+  bar.append(el('div', { className: 'fill' }, el('i', { className: 'halo' })), stars.cv, rail)
   bar.setAttribute('role', 'slider'); bar.setAttribute('aria-label', 'Thinking effort'); bar.setAttribute('aria-valuemin', 0); bar.setAttribute('aria-valuemax', n)
   let cur = effort, t
   const shown = () => cur || all[0]
-  // The finger moves two finished layers. The light changes only when a step is passed, by playing the same movements faster.
-  let step = -1; const at = p => { bar.style.setProperty('--p', p) }
-  const light = p => { if (p === step) return; step = p; bar.style.setProperty('--l', p); const go = () => { for (const x of bar.getAnimations({ subtree: true })) if (x.animationName) x.updatePlaybackRate(3 / (3 - p * 2.2)) }; bar.isConnected ? go() : requestAnimationFrame(go) }
-  const words = () => { const w = cur ? EFFORT[cur] || cur : 'Default'; if (name.textContent !== w) { if (name.textContent && !still()) thumb.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.18)' }, { transform: 'scale(1)' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' }); name.textContent = w; say.textContent = SAY[cur] || ''; for (const x of [name, say]) if (!still()) x.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' }) }
-    const i = all.indexOf(shown()); bar.setAttribute('aria-valuenow', i); bar.setAttribute('aria-valuetext', w); bar.classList.toggle('auto', !cur); bar.classList.toggle('top', i === n && !!cur); dots.forEach((d, k) => d.classList.toggle('on', !!cur && k <= i)); reset.style.visibility = cur ? '' : 'hidden' }
-  const set = v => { cur = v; words(); const p = Math.max(0, all.indexOf(shown())) / n; at(p); light(p) }
-  const save = () => { clearTimeout(t); t = setTimeout(() => { if (cur !== effort) tune({ effort: cur }, true) }, 200) }
-  const from = e => { const b = bar.down?.box || bar.getBoundingClientRect(), k = (b.width / bar.offsetWidth || 1) * 22; return Math.min(1, Math.max(0, (e.clientX - b.left - k) / (b.width - 2 * k))) }
-  const notch = ratchet(28), drag = e => { bar.classList.remove('auto'); const p = from(e), v = all[Math.round(p * n)]; if (v !== cur) { cur = v; words(); light(all.indexOf(v) / n); buzz(SNAP) } notch(p); at(p) }
+  const light = p => { bar.style.setProperty('--l', p); stars.lit(p) }
+  const words = () => { const w = cur ? EFFORT[cur] || cur : 'Default'; if (name.k !== w) { name.k = w; if (name.textContent && !still()) thumb.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.18)' }, { transform: 'scale(1)' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' }); name.textContent = /^(none|off)$/.test(cur) ? 'No thinking' : w; if (!still()) name.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.2,.8,.2,1)' }) }
+    const i = all.indexOf(shown()); bar.setAttribute('aria-valuenow', i); bar.setAttribute('aria-valuetext', w); bar.classList.toggle('auto', !cur); bar.classList.toggle('top', i === n && !!cur); reset.style.visibility = cur ? '' : 'hidden' }
+  const set = v => { const v0 = cur; cur = v; words(); const p = Math.max(0, all.indexOf(shown())) / n; if (p === 1 && cur && v0 !== cur) stars.burst(18); stars.go(p); light(p) }
+  const keep = () => { clearTimeout(t); soon.delete(keep); if (cur !== effort) tune({ effort: cur }) }, save = () => { clearTimeout(t); soon.add(keep); t = setTimeout(keep, 200) }
+  const from = e => { const b = bar.down?.box || bar.getBoundingClientRect(), k = b.height / 2; return Math.min(1, Math.max(0, (e.clientX - b.left - k) / (b.width - 2 * k))) }
+  // Each stop holds the thumb: near it the thumb hardly moves with the finger, then it lets go and jumps to the next one.
+  const hold = p => { const i = Math.round(p * n), d = (p * n - i) * 2; return (i + Math.sign(d) * Math.abs(d) ** 3.2 / 2) / n }
+  const notch = ratchet(28), drag = e => { bar.classList.remove('auto'); const p = from(e), v = all[Math.round(p * n)]; if (v !== cur) { cur = v; words(); light(all.indexOf(v) / n); stars.burst(v === all[n] ? 18 : 5); buzz(SNAP) } notch(p); stars.go(hold(p), true) }
   bar.onpointerdown = e => { if (e.button) return; bar.setPointerCapture(e.pointerId); notch(null); bar.down = { x: e.clientX, moved: false, box: bar.getBoundingClientRect() } }
   bar.onpointermove = e => { if (!bar.down) return; if (!bar.down.moved && Math.abs(e.clientX - bar.down.x) < 5) return; bar.down.moved = true; bar.classList.add('drag'); drag(e) }
   bar.onpointerup = e => { if (!bar.down) return; const p = from(e); if (!bar.down.moved) buzz(SNAP); bar.classList.remove('drag'); bar.down = null; set(all[Math.round(p * n)]); save() }
   bar.onpointercancel = () => { if (!bar.down) return; const moved = bar.down.moved; bar.down = null; bar.classList.remove('drag'); set(cur); if (moved) save() }
   bar.onkeydown = e => { const i = all.indexOf(shown()), to = !cur ? 0 : { ArrowRight: i + 1, ArrowUp: i + 1, ArrowLeft: i - 1, ArrowDown: i - 1, Home: 0, End: n }[e.key]; if (to == null || !/^(Arrow|Home|End)/.test(e.key)) return; e.preventDefault(); set(all[Math.min(n, Math.max(0, to))]); save() }
-  set(cur); if (!bar.style.length) at(0)
-  const box = el('div', { className: 'think-set' }, el('div', { className: 'eh' }, el('span', {}, name, say), reset), bar, el('div', { className: 'ends' }, el('span', { textContent: 'Faster' }), el('span', { textContent: 'Smarter' })))
-  box.steps = all.join(); box.sync = () => { if (!bar.down && cur !== effort) { clearTimeout(t); set(effort) } }; return box
+  set(cur)
+  const box = el('div', { className: 'think-set' }, el('div', { className: 'eh' }, el('span', {}, name), reset), bar)
+  box.steps = all.join(); box.sync = () => { if (!bar.down && !soon.has(keep) && cur !== effort) set(effort) }; return box
 }
 // The models as a wheel: turn it, and the one in the middle is used. It has no end: each row is moved to wherever it is needed next.
 // The wheel has a movement of its own instead of the browser's scrolling. When you let go it is already known on which row it will stop,
 // and it slows down right into that row, so there is no second movement to straighten it.
 // `o` makes it a wheel of something else: then turning only shows, and a tap on the one in the middle chooses it.
 function wheel(l, o) {
-  const w = el('div', { className: 'wheel' + (o ? ' tall' : ''), tabIndex: 0 }), H = o ? 54 : 48, N = l.length, far = o ? 4 : 2.6, all = N * Math.ceil(10 / N), about = el('p', { className: 'wabout' }), mod = (i, n = N) => (i % n + n) % n
-  const at = () => o ? o.at : Math.max(0, l.findIndex(x => x.value === model || !model && x.full && x.full === info('')?.full)); let pos = at(), goal = pos, raf = 0, now = null
-  const rows = Array.from({ length: all }, (_, i) => { const x = l[i % N], b = el('button', { tabIndex: -1, onclick: () => tap(b) }, ...(o ? o.row(x) : [x.name])); b.k = x.id; b.setAttribute('role', 'option'); if (i >= N) b.setAttribute('aria-hidden', true); return b }); w.append(...rows); w.setAttribute('role', 'listbox'); w.setAttribute('aria-label', o?.name || 'Model')
+  const w = el('div', { className: 'wheel' + (o ? ' tall' : ''), tabIndex: 0 }), H = o ? 54 : 48, N = l.length, all = N * Math.ceil(10 / N), mod = (i, n = N) => (i % n + n) % n
+  const at = () => o ? o.at : Math.max(0, rowOf(l)); let pos = at(), goal = pos, raf = 0, now = null
+  // The models lie around a drum: `turn` is the angle from one to the next. A taller wheel has a larger drum, so it is always filled to its edges.
+  let turn = 26, far = o ? 4 : 3.2; const rad = Math.PI / 180, drum = d => { const a = Math.max(-86, Math.min(86, d * turn)), R = H / Math.sin(turn * rad); return `translateY(${R * Math.sin(a * rad)}px) perspective(500px) translateZ(${R * (Math.cos(a * rad) - 1) * .6}px) rotateX(${-a}deg)` }
+  const rows = Array.from({ length: all }, (_, i) => { const x = l[i % N], b = el('button', { tabIndex: -1, onclick: () => tap(b) }, ...(o ? o.row(x) : [x.name, x.ends ? el('small', { textContent: 'until ' + new Date(x.ends).toLocaleDateString([], { day: 'numeric', month: 'short' }) }) : null])); b.k = x.id; b.setAttribute('role', 'option'); if (i >= N) b.setAttribute('aria-hidden', true); return b }); w.append(...rows); w.setAttribute('role', 'listbox'); w.setAttribute('aria-label', o?.name || 'Model')
   const draw = () => {
     const c = Math.round(pos)
-    rows.forEach((b, k) => { const i = pos + mod(k - pos + all / 2, all) - all / 2, d = i - pos, a = Math.min(1, Math.abs(d) / far), hide = Math.abs(d) >= far; if (hide && b.off) return; b.off = hide; b.i = Math.round(i); b.style.visibility = hide ? 'hidden' : ''; b.style.opacity = 1 - a * .85
-      b.style.transform = `translateY(${d * H}px) perspective(${o ? 1600 : 400}px) rotateX(${Math.max(-70, Math.min(70, d * (o ? -18 : -24)))}deg) scale(${o ? 1 - a * a * .5 : 1 - a * .12})`; b.setAttribute('aria-selected', b.i === c) })
+    rows.forEach((b, k) => { const i = pos + mod(k - pos + all / 2, all) - all / 2, d = i - pos, a = Math.min(1, Math.abs(d) / far), hide = Math.abs(d) >= far; if (hide && b.off) return; b.off = hide; b.i = Math.round(i); b.style.visibility = hide ? 'hidden' : ''; b.style.opacity = 1 - a * (o ? .85 : .8)
+      b.style.transform = o ? `translateY(${d * H}px) perspective(1600px) rotateX(${Math.max(-70, Math.min(70, d * -18))}deg) scale(${1 - a * a * .5})` : drum(d); b.setAttribute('aria-selected', b.i === c) })
     if (c === now) return; if (now !== null) buzz(12); now = c
-    const x = l[mod(c)], s = o ? '' : x.ends ? `Older model. ${x.description}` : x.value.startsWith('claude-') ? 'Older model' : x.description; if (about.textContent !== s) about.textContent = s; o?.turn(x)
+    o?.turn(l[mod(c)])
   }
   const stop = () => { cancelAnimationFrame(raf); raf = 0 }
-  const end = () => { pos = goal = mod(Math.round(pos), all); now = pos; draw(); const x = l[mod(pos)]; if (!o && x.value !== l[at()].value) tune({ model: x.value === 'default' ? '' : x.value }) }
+  const early = () => { stop(); pos = goal; end() }
+  const end = () => { soon.delete(early); pos = goal = mod(Math.round(pos), all); now = pos; draw(); const x = l[mod(pos)]; if (!o && x.value !== l[at()].value) tune({ model: x.value === 'default' ? '' : x.value }) }
   // To row `g` in `ms`. The curve starts with the speed 4 × way / ms, so a flick goes on exactly as fast as the finger left it.
-  const run = (g, ms) => { stop(); goal = g; const from = pos, t0 = performance.now(); if (still() || Math.abs(g - from) < .002) { pos = g; draw(); return end() }
-    const step = () => { if (!w.isConnected || !panel) return stop(); const t = Math.min(1, (performance.now() - t0) / ms); pos = g - (g - from) * (1 - t) ** 4; draw(); if (t < 1) raf = requestAnimationFrame(step); else { raf = 0; end() } }; raf = requestAnimationFrame(step) }
-  const to = g => run(g, 460), tap = b => { if (drag?.used) return; if (b.i !== Math.round(pos)) to(b.i); else if (o) o.tap(l[mod(b.i)]) }
+  const run = (g, ms) => { stop(); goal = g; const from = pos, t0 = performance.now(); if (still() || Math.abs(g - from) < .002) { pos = g; draw(); return end() } if (!o) soon.add(early)
+    const step = () => { if (!w.isConnected || !panel) { soon.delete(early); return stop() } const t = Math.min(1, (performance.now() - t0) / ms); pos = g - (g - from) * (1 - t) ** 4; draw(); if (t < 1) raf = requestAnimationFrame(step); else { raf = 0; end() } }; raf = requestAnimationFrame(step) }
+  const to = g => run(g, 380), tap = b => { if (drag?.used) return; if (b.i !== Math.round(pos)) to(b.i); else if (o) o.tap(l[mod(b.i)]) }
   // The finger leads. The speed is that of its last 90 ms.
   let drag = null
   w.onpointerdown = e => { if (e.button) return; drag = { id: e.pointerId, y: e.clientY, pos, used: !!raf, on: true, z: w.currentCSSZoom || 1, log: [[e.timeStamp, e.clientY]] }; stop() }
@@ -794,29 +952,46 @@ function wheel(l, o) {
   // A mouse wheel goes row by row, a touchpad follows the fingers.
   let rest = 0; w.addEventListener('wheel', e => { e.preventDefault(); const y = e.deltaMode ? e.deltaY * 34 : e.deltaY; if (Math.abs(y) >= 50) return to(Math.round(goal) + Math.sign(y)); stop(); pos += y / H; goal = pos; draw(); clearTimeout(rest); rest = setTimeout(() => run(Math.round(pos), 320), 90) }, { passive: false })
   w.onkeydown = e => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d) { e.preventDefault(); to(Math.round(goal) + d) } else if (o && e.key === 'Enter') { e.preventDefault(); o.tap(l[mod(Math.round(goal))]) } }
-  draw(); return el('div', { className: 'wbox' }, o ? o.cut : about, w)
+  // The model was changed elsewhere: turn to it, the short way round. A wheel in your hand stays yours.
+  if (!o) { w.sig = sigOf(l); w.sync = () => { const i = at(), d = mod(i - Math.round(pos) + Math.floor(N / 2)) - Math.floor(N / 2); if (!raf && !drag?.on && d) to(Math.round(pos) + d) } }
+  if (!o) new ResizeObserver(() => { const t = w.clientHeight > 250 ? 17.5 : 26; if (t !== turn) { turn = t; far = t < 20 ? 3.9 : 3.2; draw() } }).observe(w)
+  draw(); return el('div', { className: 'wbox' }, o?.cut, w)
 }
 // With the wheel both switches are always there, so the panel keeps its height from model to model.
 const modelPair = m => [toggle('Fast', '', !!m?.fast && fast, v => tune({ fast: v }), !m?.fast), toggle('Thinking', '', think, v => tune({ think: v }), !m?.thinkOff)]
-const modelOpts = m => A() ? [] : M.isApp() ? modelPair(m) : [m?.fast ? toggle('Fast mode', fast && st.live && st.fastState === 'off' ? 'Requested, but Claude Code reports it is off for this chat' : 'Faster replies at a higher usage cost', fast, v => tune({ fast: v })) : null, m?.thinkOff ? toggle('Thinking', 'Claude thinks before it replies', think, v => tune({ think: v })) : null].filter(Boolean)
+// For the other agents this place leads to their own page.
+const optionsOf = k => { close(); AG.at(k); settings('agents') }
+const agentOpts = (k = agent) => [...(k === 'opencode' ? [['Provider', 'M12 5v14M5 12h14', () => { AG.at('opencode', true); close(); settings('agents') }]] : []), ['Options', 'M4 8h9M17 8h3M4 16h3M11 16h9M13 8a2 2 0 1 0 4 0 2 2 0 0 0-4 0zM7 16a2 2 0 1 0 4 0 2 2 0 0 0-4 0z', () => optionsOf(k)]].map(([t, d, f]) => el('button', { className: 'tog mlead', onclick: f }, el('span', { textContent: t }), icon(d)))
+const modelOpts = m => A() ? agentOpts() : M.isApp() || desk() ? modelPair(m) : [m?.fast ? toggle('Fast mode', fast && st.live && st.fastState === 'off' ? 'Requested, but Claude Code reports it is off for this chat' : 'Uses more', fast, v => tune({ fast: v })) : null, m?.thinkOff ? toggle('Thinking', '', think, v => tune({ think: v })) : null].filter(Boolean)
 const thinkPart = m => m?.efforts.length > (A() ? 1 : 0) ? effortBar(m) : el('p', { className: 'hint think-none', textContent: 'This model has no effort setting.', hidden: !!A() })
 // With the wheel, the open panel stays as it is: only what depends on the model changes. A slider in your hand is never replaced.
 function modelPatch() {
-  const b = panel && body(), w = b?.querySelector('.wheel'), old = b?.querySelector('.think-set,.think-none'), opts = b?.querySelector('.mopts'); if (!w || !old || !opts) return false
+  const b = panel && body(), w = b?.querySelector('.wheel,.mgrid'), old = b?.querySelector('.think-set,.think-none'), opts = b?.querySelector('.mopts'); if (!w || !old || !opts || w.sig !== sigOf(choices())) return false
   const m = info(model), same = (old.steps || '') === (m?.efforts.join() || ''), put = () => { if (!same) old.replaceWith(thinkPart(m)); fill(opts, modelOpts(m)) }
-  old.sync?.(); if (same && opts.children.length === modelOpts(m).length || panel !== 'bar') put(); else flow(put); return true
+  w.sync?.(); old.sync?.(); if (same && opts.children.length === modelOpts(m).length || panel !== 'bar') put(); else flow(put); return true
+}
+// The open panel shows what the chip shows, also when the change came from the server, from VS Code or from another device.
+let pickNow = '', following = false
+function followPick() {
+  const s = JSON.stringify([agent, model, fast, think, sigOf(mods())]), had = pickNow; pickNow = s; if (!panel || following || !body().querySelector('.models') || document.querySelector('.duo.other')) return
+  if (s === had) return body().querySelector('.think-set')?.sync(); following = true; try { modelSheet() } finally { following = false }
 }
 function modelSheet(anew) {
-  if (anew !== true && M.isApp() && modelPatch()) return
-  if (!panel || !document.querySelector('.agrow')) settled(() => req('agents').catch(() => {}))          // one may have been installed or signed in to since
+  if (anew !== true && (M.isApp() || desk()) && modelPatch()) return
+  if (!panel || !document.querySelector('.agrow,.duo')) settled(() => req('agents').catch(() => {}))          // one may have been installed or signed in to since
+  const show = desk() ? duo.bind(null, A() || { id: 'claude', name: 'Claude' }) : null
+  const codex = A()?.signedOut && agent === 'codex' ? [el('p', { textContent: 'Codex is on this machine, but not signed in.' }), cutBar('Sign in', 'Sign in', () => optionsOf('codex'))] : null
+  if (show && A()?.signedOut) return show(...codex || signIn(A()))
+  if (codex) return sheet('Model', agentRow(), ...codex)
   if (A()?.signedOut) return sheet('Model', agentRow(), el('p', { textContent: `${who()} is on this machine, but not signed in. Sign in once in the terminal, then come back and tap ${who()} again.` }), cutBar('Sign in', 'Sign in', () => inTerm(A(), 'login')))
-  if (A() && !A().models.length) return sheet('Model', agentRow(), el('p', { textContent: `${who()} tells its models once a chat with it has started. Until then it uses its own default.` }), shut())
-  const models = mods(), wheels = M.isApp() && (!A() || models.length > 2 && models.length <= 40)
-  if (!models.length) { probe(); return sheet('Model', agentRow(), el('p', { textContent: 'Loading models… Try again in a moment.' }), shut()) }
+  if (A() && !A().models.length) return (show || sheet.bind(null, 'Model', agentRow()))(el('p', { textContent: `${who()} tells its models once a chat with it has started. Until then it uses its own default.` }), el('div', { className: 'mopts' }, ...agentOpts()), shut())
+  const models = withMine(mods()), mine = models[rowOf(models)], wheels = M.isApp() && (!A() || models.length > 2 && models.length <= 40)
+  if (!models.length) { probe(); return (show || sheet.bind(null, 'Model', agentRow()))(el('p', { textContent: 'Loading models… Try again in a moment.' }), shut()) }
+  if (show) { const m = info(model); return show(...modelGrid(choices()), el('div', { className: 'dhow' }, thinkPart(m), el('div', { className: 'mopts' }, ...modelOpts(m)))) }
   const open = panel && body().querySelector('.models'), top = open ? scroller().scrollTop : 0, was = open && body().querySelector('details')?.open, m = info(model)
-  const row = x => { const v = x.value === 'default' ? '' : x.value, b = keepOpen(x.name, x.description, v === model, () => tune({ model: v })); if (x.full) b.append(el('em', { textContent: x.full })); return b }
+  const row = x => { const v = x.value === 'default' ? '' : x.value, b = keepOpen(x.name, x.description, x === mine, () => tune({ model: v })); if (x.full) b.append(el('em', { textContent: x.full })); return b }
   const more = A() ? [] : models.filter(x => x.value.startsWith('claude-')), d = el('details', { open: was ?? true }, el('summary', {}, el('span', { textContent: `Older models (${more.length})` })), ...more.map(row))
-  sheet('Model', agentRow(), thinkPart(m), wheels ? wheel(A() ? models : models.filter(x => x.value !== 'default')) : null, el('div', { className: 'models' }, ...(wheels ? [] : [...models.filter(x => !more.includes(x)).map(row), more.length ? d : null])),
+  sheet('Model', agentRow(), thinkPart(m), wheels ? wheel(choices()) : null, el('div', { className: 'models' }, ...(wheels ? [] : [...models.filter(x => !more.includes(x)).map(row), more.length ? d : null])),
     el('div', { className: 'mopts' }, ...modelOpts(m)),
     matching() && !A() && !M.isApp() ? el('p', { className: 'hint', textContent: 'Changes here apply to this chat. New chats use the model set in VS Code.' }) : null, done())
   scroller().scrollTop = top
@@ -830,8 +1005,8 @@ const matching = () => store.get('follow', true)
 function known(v) { if (!v) return ''; if (info(v)) return v; const bare = v.replace(/\[1m\]$/, ''), m = models.find(x => x.value !== 'default' && x.full === v) || models.find(x => x.value === bare || x.value !== 'default' && x.full === bare); return m ? m.value : v }
 const vsEffort = v => { const full = info(v)?.full || v; return vs?.efforts[full] || vs?.effort || '' }
 function matchVs() {
-  if (A() || !matching() || picked || st.live || !vs) return
-  const l = st.last, useLast = id && l?.model && !(where === 'VS Code' && vsAt > l.at)
+  if (A() || !matching() || picked || st.live && !hand || !vs) return
+  const l = st.last, useLast = id && !hand && l?.model && !(where === 'VS Code' && vsAt > l.at)
   model = known(useLast ? l.model : vs.model); effort = useLast ? l.effort : vsEffort(model); fast = vs.fast; think = vs.think
 }
 
@@ -891,10 +1066,10 @@ async function setPush(on, test) {
 function alerts() {
   if (!canPush) return [card(el('p', { className: 'say', textContent: /iPhone|iPad/.test(navigator.userAgent) ? 'On iPhone, notifications work only from the Home Screen. Tap Share, then Add to Home Screen, and open Pocket from there.' : 'This browser does not support notifications.' }))]
   const on = pushOn(), p = prefs(), set = k => v => { store.set('push', { ...p, [k]: v }); keepPush(); redraw() }
-  return [card(line('Notify me', { none: 'Nothing on this device', ask: 'Only when Claude needs you: permissions, questions and plans', all: 'When Claude needs you, and when a reply is ready' }[level()], levelSeg()),
-      on ? line('Sound', quiet() ? 'They appear without a sound or vibration' : 'They use the notification sound of the phone', segment('Notification sound', [[true, 'Silent'], [false, 'Sound']], quiet, setQuiet)) : null,
-      on ? line('Test', 'Sends one notification now', btn('mini', 'Send a test', () => setPush(true, true))) : null),
-    card(toggle('Chats outside Pocket too', 'The same for VS Code and terminal chats', p.other, set('other'), !on))]
+  return [card(line('Notify me', level() === 'ask' ? 'Permissions, questions and plans' : '', levelSeg()),
+      on ? line('Sound', '', segment('Notification sound', [[true, 'Silent'], [false, 'Sound']], quiet, setQuiet)) : null,
+      on ? line('Test', '', btn('mini', 'Send a test', () => setPush(true, true))) : null),
+    card(toggle('Chats outside Pocket too', 'VS Code and terminal', p.other, set('other'), !on))]
 }
 $('bell').onclick = () => settings('alerts'); $('devb').onclick = () => settings('devices')
 
@@ -1046,11 +1221,11 @@ function bgPage() {
 }
 const SZ = [['s', 'Small'], ['m', 'Normal'], ['l', 'Large'], ['x', 'Huge']], put1 = (k, v) => { store.set(k, v); applyTheme() }
 const setUi = v => { put1('uiSize', v); vh = 0; fit() }
-const textSize = () => line('Text', 'Replies and your messages', segment('Text size', SZ, () => store.get('textSize', 'm'), v => put1('textSize', v)))
-const sizes = () => [h3('Sizes'), card(textSize(), line('Code', '', segment('Code size', SZ, () => store.get('codeSize', 'm'), v => put1('codeSize', v))), line('Interface', 'Everything, buttons too', segment('Interface size', SZ, () => store.get('uiSize', 'm'), setUi)))]
+const textSize = () => line('Text', '', segment('Text size', SZ, () => store.get('textSize', 'm'), v => put1('textSize', v)))
+const sizes = () => [h3('Sizes'), card(textSize(), line('Code', '', segment('Code size', SZ, () => store.get('codeSize', 'm'), v => put1('codeSize', v))), line('Interface', '', segment('Interface size', SZ, () => store.get('uiSize', 'm'), setUi)))]
 const designSeg = () => segment('Design', [['app', 'Modern'], ['claude', 'Classic'], ['r1ytm', 'r1ytm']], () => store.get('style', 'app'), v => { look('style', v, true) })
 const bright = () => isGlass() ? null : line('Brightness', '', segment('Brightness', [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']], () => store.get('theme', 'auto'), v => look('theme', v, true)))
-const detailSeg = () => line('Detail', 'How much of Claude’s work you see', segment('Detail', DEPTH, depth, setDepthOf))
+const detailSeg = () => line('Detail', '', segment('Detail', DEPTH, depth, setDepthOf))
 const saverNow = () => { const v = store.get('saver', 'auto'); return v === 'auto' && !M.canTell ? 'off' : v }, setSaver = v => { store.set('saver', v); M.setSaver(true) }
 const chatWidth = () => line('Chat width', '', segment('Chat width', [['n', 'Narrow'], ['m', 'Normal'], ['w', 'Wide'], ['f', 'Full']], () => store.get('chatWidth', 'm'), v => put1('chatWidth', v)))
 const narrow = matchMedia('(max-width:999px)')
@@ -1062,22 +1237,22 @@ function dots(n) {
 // The settings people change most, in one place.
 function quickPage() {
   return [card(line('Design', '', designSeg()), bright(), line('Colour', LOOK.palette().name, dots(11))), card(textSize(), narrow.matches ? null : chatWidth()),
-    card(detailSeg(), canPush ? line('Notifications', 'Important: only when Claude needs you', levelSeg()) : null, isModern() ? frost() : null)]
+    card(detailSeg(), canPush ? line('Notifications', '', levelSeg()) : null, isModern() ? frost() : null)]
 }
 function layoutPage() {
-  const wide = [h3('Chat'), card(chatWidth(), flip('Hide the chat list', 'Ctrl+B', () => store.get('slim', false), v => put1('slim', v)), flip('Always centre the message bar', 'Keeps it in the middle of the screen when sidebars are open', () => store.get('centre', false), v => put1('centre', v)))]
+  const wide = [h3('Chat'), card(chatWidth(), flip('Hide the chat list', 'Ctrl+B', () => store.get('slim', false), v => put1('slim', v)), flip('Always centre the message bar', '', () => store.get('centre', false), v => put1('centre', v)))]
   const phone = [h3('Phone'), card(flip('Tab bar', '', () => store.get('tabBar', true), v => { put1('tabBar', v); foot() }), line('Status bar', '', segment('Status bar', [['shadow', 'Shadow'], ['glass', 'Glass'], ['clear', 'Clear']], () => store.get('sbar', 'shadow'), v => put1('sbar', v))))]
-  return [...(narrow.matches ? phone : wide), h3('Files'), card(inCc() ? null : line('Position', '', segment('Where files open', [['left', 'Left'], ['right', 'Right'], ['popup', 'Popup']], filesPos, v => { const was = filesOn; if (was) showFiles(false); store.set('filesPos', v); document.body.dataset.files = v; room(); if (was && v !== 'popup') openFiles() })), flip('Hidden files', 'Names that start with a dot', () => store.get('hidden', false), v => { store.set('hidden', v); if (filesOn) filesSheet(filesAt) }))]
+  return [...(narrow.matches ? phone : wide), h3('Files'), card(inCc() ? null : line('Position', '', segment('Where files open', [['left', 'Left'], ['right', 'Right'], ['popup', 'Popup']], filesPos, v => { const was = filesOn; if (was) showFiles(false); store.set('filesPos', v); document.body.dataset.files = v; room(); if (was && v !== 'popup') openFiles() })), flip('Hidden files', '', () => store.get('hidden', false), v => { store.set('hidden', v); if (filesOn) filesSheet(filesAt) }))]
 }
 function chatPage() {
-  return [h3('Reading'), card(detailSeg(), flip('Keep the prompt in view', 'Your message stays on top while you read its answer', () => store.get('pinPrompt', true), v => { put1('pinPrompt', v); pin() }), flip('Shade behind the header', '', () => store.get('shade', true), v => { put1('shade', v); pin() })),
-    h3('New chats'), card(flip('Match VS Code', 'Use the model and effort set there', matching, v => { store.set('follow', v); if (v) { picked = false; matchVs() } else if (!st.live) { store.set('model', model); store.set('effort', effort); store.set('fast', fast); store.set('think', think) } paint() })), ...(inCc() ? layoutPage() : [])]
+  return [h3('Reading'), card(detailSeg(), flip('Keep the prompt in view', '', () => store.get('pinPrompt', true), v => { put1('pinPrompt', v); pin() }), flip('Shade behind the header', '', () => store.get('shade', true), v => { put1('shade', v); pin() })),
+    h3('New chats'), card(flip('Match VS Code', 'Model and effort', matching, v => { store.set('follow', v); if (v) { picked = false; matchVs() } else if (!st.live) { store.set('model', model); store.set('effort', effort); store.set('fast', fast); store.set('think', think) } paint() })), ...(inCc() ? layoutPage() : [])]
 }
-const motionPage = () => [canBuzz ? card(flip('Haptic feedback', 'Small vibrations when you tap, slide, send, and when Claude finishes or needs you', () => store.get('haptics', false), setBuzz),
+const motionPage = () => [canBuzz ? card(flip('Haptic feedback', '', () => store.get('haptics', false), setBuzz),
   line('Strength', '', segment('Haptic strength', [['l', 'Light'], ['m', 'Medium'], ['s', 'Strong']], () => store.get('force', 'm'), v => { store.set('force', v); buzz([18, 60, 18]) })),
-  line('Test', 'A buzz of 1.5 seconds. If you feel nothing, the phone blocks it: turn off Do Not Disturb and silent mode, and turn on touch feedback in the phone’s vibration settings', btn('mini', 'Buzz', () => setTimeout(() => { if (!navigator.vibrate(1500)) toast('The browser refused to vibrate') }, 60)))) : null, card(line('Animations', '', segment('Animations', [['auto', 'System'], ['on', 'On'], ['off', 'Off']], () => store.get('motion', 'auto'), v => put1('motion', v))),
+  line('Test', 'Nothing? Check silent mode and touch feedback on the phone', btn('mini', 'Buzz', () => setTimeout(() => { if (!navigator.vibrate(1500)) toast('The browser refused to vibrate') }, 60)))) : null, card(line('Animations', '', segment('Animations', [['auto', 'System'], ['on', 'On'], ['off', 'Off']], () => store.get('motion', 'auto'), v => put1('motion', v))),
   line('Frame rate', '', segment('Frame rate', [['auto', 'Auto'], ['high', 'High'], ['60', '60 Hz']], () => store.get('rate', 'auto'), v => { store.set('rate', v); M.setRate() })),
-  line('Battery saver', 'Solid surfaces and fewer effects', segment('Battery saver', [['off', 'Off'], ...(M.canTell ? [['auto', 'Auto']] : []), ['on', 'On']], saverNow, setSaver)))]
+  line('Battery saver', '', segment('Battery saver', [['off', 'Off'], ...(M.canTell ? [['auto', 'Auto']] : []), ['on', 'On']], saverNow, setSaver)))]
 // key, name, page
 const PAGES = [['quick', 'Quick settings', quickPage],
   ['look', 'Look', themesPage],
@@ -1295,10 +1470,10 @@ function shadeBand(box, cols, geo, lay) {
   })
   box.addEventListener('pointercancel', () => { if (drag) shut() })
 }
-// The plan limit that is closest to full.
+// The plan limit that is closest to full, of the agent in use if it has one.
 function usageTile() {
-  const l = [...(store.get('usage', null)?.limits || [])].sort((a, b) => b.percent - a.percent)[0], p = Math.round(l?.percent || 0), ring = el('span', { className: 'ring' }, el('b', { textContent: l ? p + '%' : '–' })); ring.style.setProperty('--u', p)
-  return el('button', { className: 'bt t-use' + (p >= 80 ? ' high' : ''), onclick: () => { close(); usageSheet() } }, ring, el('span', { className: 'bw' }, el('b', { textContent: 'Usage' }), el('small', { textContent: !l ? 'Not read yet' : l.resets ? 'Resets ' + clock(l.resets).split(',')[0] : l.name })))
+  const all = store.get('usage', null)?.limits || [], mine = all.filter(x => (x.agent || 'claude') === agent), l = [...(mine.length ? mine : all)].sort((a, b) => b.percent - a.percent)[0], p = Math.round(l?.percent || 0), ring = el('span', { className: 'ring' }, el('b', { textContent: l ? p + '%' : '–' })); ring.style.setProperty('--u', p)
+  return el('button', { className: 'bt t-use' + (p >= 80 ? ' high' : ''), onclick: () => { close(); A() ? M.openStats(agent) : usageSheet() } }, ring, el('span', { className: 'bw' }, el('b', { textContent: 'Usage' }), el('small', { textContent: !l ? 'Not read yet' : l.resets ? 'Resets ' + clock(l.resets).split(',')[0] : l.name })))
 }
 // Two buttons of your own. A slot holds an action of the menu { a }, a command { c }, a switch { w } or a message { m, n, s }.
 const ICON = {'Add photos or files': 'paperclip', 'Mention a file': 'at', 'Browse files': 'folder', 'Terminal': 'terminal-window', 'Continue in the terminal': 'terminal', 'New chat': 'note-pencil', 'Rewind': 'clock-counter-clockwise', 'Copy this chat': 'copy', 'Side question': 'question', 'Find in this chat': 'magnifying-glass', 'Files changed': 'git-diff', 'Bookmarks': 'bookmark-simple', 'Tasks and agents': 'list-checks', 'Copy last reply': 'clipboard-text', 'Share chat': 'share-network', 'Export': 'export', 'Model and effort': 'cpu', 'Permissions': 'shield-check', 'Output style': 'pen-nib', 'Context': 'gauge', 'Compact': 'arrows-in', 'Stats': 'chart-bar', 'Account and usage': 'user-circle', 'Connectors': 'plugs-connected', 'Instructions and memory': 'notebook', 'Permission rules and hooks': 'lock-key', 'Settings': 'gear-six', 'Notifications': 'bell'}
@@ -1346,8 +1521,8 @@ function actionPage() {
     box.replaceChildren(...(kids.length ? kids : [el('p', { className: 'hint', textContent: 'Nothing found' })]))
   }
   inp.oninput = draw; draw(); if (!commands.length) probe().then(() => { if (box.isConnected) draw() })
-  return [s ? card(line(slotName(s).slice(0, 80), 'On this button now', btn('mini', 'Remove', () => save(null)))) : el('p', { className: 'hint', textContent: 'Pick what the button does. Hold it later to change or remove it.' }),
-    h3('Your own message'), card(el('div', { className: 'amsg' }, msg, el('label', {}, el('span', { textContent: 'Name on the button' }), name), flip('Send right away', 'Off: it only goes into the message bar', () => now, v => { now = v }), keep)),
+  return [s ? card(line(slotName(s).slice(0, 80), 'On this button now', btn('mini', 'Remove', () => save(null)))) : el('p', { className: 'hint', textContent: 'Hold the button later to change or remove it.' }),
+    h3('Your own message'), card(el('div', { className: 'amsg' }, msg, el('label', {}, el('span', { textContent: 'Name on the button' }), name), flip('Send right away', '', () => now, v => { now = v }), keep)),
     el('div', { className: 'find afind' }, inp), box]
 }
 // Hold a tile to open the settings behind it; a tap still does what it did. at: the heading to start from.
@@ -1388,7 +1563,7 @@ function goPage(k, way = 0) {
   if (way > 0 && setDepth === 1) { setDepth = 2; history.pushState({ set: 2 }, '') }
   setPage = k; slideBy = way; drawPage(false); slideBy = 0
 }
-const backPage = () => setDepth === 2 ? history.back() : goPage('quick', -1)
+const backPage = () => setPage === 'agents' && AG.up() ? 0 : setDepth === 2 ? history.back() : goPage('quick', -1)
 // Android's back gesture asks to close the dialog.
 $('set').addEventListener('cancel', e => { if (setDepth === 2 && inCc() && setPage !== 'quick') { e.preventDefault(); history.back() } })
 $('set').addEventListener('close', () => { for (const n of document.querySelectorAll('main,#drawer')) n.classList.remove('under'); if (!setDepth) return; const d = setDepth; setDepth = 0; if (history.state?.set) { skipPop = true; history.go(-d) } })
@@ -1404,7 +1579,7 @@ function drawPage(keep) {
   const pane = $('setin').querySelector('.pane'), y = pane.scrollTop, [k, n, f] = PAGES.find(p => p[0] === setPage)
   for (const b of $('setin').querySelectorAll('.snav button')) { b.classList.toggle('on', b.dataset.k === k); b.setAttribute('aria-current', b.dataset.k === k ? 'page' : 'false'); if (b.dataset.k === k) b.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }
   const cc = inCc(), home = cc && k === 'quick', way = slideBy
-  const put = () => { if (cc) { $('setin').querySelector('.ttl').textContent = home ? 'Settings' : NOW[k]?.[0] || n; $('set').classList.toggle('home', home) } pane.replaceChildren(...(cc ? [] : [el('h2', { textContent: n })]), ...(home ? ccPage() : f()).filter(Boolean)); pane.scrollTop = keep ? y : 0; if (!keep) { pane.classList.remove('in'); if (cc) { if (way && !still()) pane.animate([{ opacity: 0, transform: `translateY(${way * 56}px)` }, {}], { duration: 260, easing: 'cubic-bezier(.32,.72,0,1)' }) } else { void pane.offsetWidth; pane.classList.add('in') } } }
+  const put = () => { if (cc) { $('setin').querySelector('.ttl').textContent = home ? 'Settings' : NOW[k]?.[0] || n; $('set').classList.toggle('home', home) } pane.replaceChildren(...(cc ? [] : [el('h2', { textContent: n })]), ...(home ? ccPage() : f()).filter(Boolean)); pane.scrollTop = keep ? y : 0; if (!keep) { pane.classList.remove('in'); if (cc) { if (way && !still()) pane.animate([{ opacity: 0, transform: `translateY(${way * 56}px)` }, {}], { duration: 260, easing: GLIDE }) } else { void pane.offsetWidth; pane.classList.add('in') } } }
   clearTimeout(pageT); if (keep || cc || still() || !$('set').open || !pane.children.length) return put()
   pane.classList.remove('in'); pane.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 90, fill: 'forwards' }).onfinish = e => { put(); e.target.cancel() }
 }
@@ -1487,7 +1662,7 @@ function drawCmds() {
 }
 $('slash').onclick = () => fromBar('menu', menu)
 $('sug').onclick = () => put(st.suggestion)
-function go(m) { if (pending) return; m.n = ++n; if (m.t === 'send') m.agent = agent; pending = { n, m }; if (!tx(m)) failSend('Not connected. Your message is still here.'); paint() }
+function go(m) { if (pending) return; m.n = ++n; if (m.t === 'send') { m.agent = agent; if (hand) Object.assign(m, { id: null, from: hand.from }) } pending = { n, m }; if (!tx(m)) failSend('Not connected. Your message is still here.'); paint() }
 $('send').onclick = () => {
   const text = [T.value.trim(), ...files.map(f => `@"${f.path}"`)].filter(Boolean).join('\n'); if (!text && !pics.length) return
   if (ear) deaf()
@@ -1519,7 +1694,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && ear
 // In the Modern design on a phone the bar is one line until you use it.
 const small = matchMedia('(max-width:999px)'); let inUse = false
 let begun = false      // the bar has its right shape from the start; only later changes are shown as a movement
-function slim() { const on = M?.full() && !inUse && !T.value && !pics.length && !files.length && panel !== 'bar' && $('cmds').hidden; if (on !== $('box').classList.contains('slim')) { const f = () => $('box').classList.toggle('slim', !!on); begun ? flow(f) : f() } }
+function slim() { const on = M?.full() && !hand && !inUse && !T.value && !pics.length && !files.length && panel !== 'bar' && $('cmds').hidden; if (on !== $('box').classList.contains('slim')) { const f = () => $('box').classList.toggle('slim', !!on); begun ? flow(f) : f() } }
 T.addEventListener('focus', () => { inUse = true; slim() }); small.addEventListener('change', () => slim()); addEventListener('pocket-look', () => slim())
 document.addEventListener('pointerdown', e => { if (inUse && !$('box').contains(e.target) && !document.querySelector('dialog[open]')) { inUse = false; if (!T.value) T.blur(); setTimeout(slim, 60) } })
 $('file').onchange = async e => { const fs = [...e.target.files]; e.target.value = ''; await addPics(fs) }
@@ -1613,10 +1788,10 @@ function actions() {
     ['Chat', 'New chat', 'Start in the same folder', () => { store.set('cwd', short(cwd)); newChat() }, 1], ['Chat', 'Rewind', 'Go back to an earlier message', rewindList, c], ['Chat', 'Copy this chat', 'Continue in a copy, keep the original', () => forkAt(), c],
     ['Chat', 'Side question', 'Ask without adding to the chat', sideSheet, c], ['Chat', 'Find in this chat', '', findSheet, c], ['Chat', 'Files changed', `Every edit ${who()} made in this chat`, changesSheet, c], ['Chat', 'Bookmarks', '', marksSheet, c],
     ['Chat', 'Tasks and agents', 'See, stop, or move work to the background', tasksSheet, c], ['Chat', 'Copy last reply', '', () => { const l = [...$('log').querySelectorAll('.acts button')].filter(b => b.mark).pop(); l ? copyText(l.mark) : toast('No reply yet') }, c], ['Chat', 'Share chat', 'A read-only page for other people', () => shareChat(id), c], ['Chat', 'Export', 'Save or share as a text file', exportChat, c],
-    ['Model', 'Model and effort', $('model').title, modelSheet, 1], ['Model', 'Permissions', modes()[mode]?.[0] || mode, modeSheet, 1], ['Model', 'Output style', 'How Claude writes its replies', styleSheet, 1], ['Model', 'Context', 'What fills the context window', contextSheet, c], ['Model', 'Compact', 'Summarize older messages to free space', () => { T.value.trim() ? toast('Send or clear your message first') : go({ t: 'send', id, cwd, text: '/compact', mode, model, effort, fast, think, images: [] }) }, c],
+    ['Model', 'Model and effort', $('model').title, modelSheet, 1], ['Model', 'Permissions', modes()[mode]?.[0] || mode, modeSheet, 1], ['Model', 'Output style', 'How Claude writes its replies', styleSheet, 1], ['Model', 'Context', 'What fills the context window', contextSheet, c], ['Model', 'Compact', 'Summarize older messages to free space', () => { T.value.trim() ? toast('Send or clear your message first') : go({ t: 'send', id, cwd, text: '/compact', mode, model, effort, fast, think, images: [] }) }, c && !hand],
     ['Setup', 'Stats', 'Costs, usage and system', () => M.openStats(), 1], ['Setup', 'Account and usage', 'Plan limits and version', usageSheet, 1], ['Setup', 'Connectors', 'MCP servers and claude.ai connectors', () => settings('connectors'), 1], ['Setup', 'Instructions and memory', 'CLAUDE.md and saved notes', memorySheet, 1], ['Setup', 'Permission rules and hooks', '', rulesSheet, 1],
     ['Pocket', 'Settings', 'Themes, colours, fonts, layout', () => settings(), 1], ['Pocket', 'Notifications', nameOf(LEVELS, level()), () => settings('alerts'), 1],
-    ['Pocket', 'Agents', 'Codex, Gemini, llama.cpp and others', () => settings('agents'), 1], ['Pocket', 'Devices', 'Pair a phone with a QR code', () => settings('devices'), 1]]
+    ['Pocket', 'Agents', 'Codex, Antigravity, llama.cpp and others', () => settings('agents'), 1], ['Pocket', 'Devices', 'Pair a phone with a QR code', () => settings('devices'), 1]]
   return A() ? all.filter(x => !ONLY.has(x[1])) : all
 }
 function menu() {
@@ -1707,7 +1882,7 @@ const tokens = n => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M tokens` : n >= 1000 ? `
 const jobFacts = j => [jobKind(j), jobLive(j) ? span(Date.now() - j.started) : { completed: 'Done', failed: 'Failed', stopped: 'Stopped' }[j.status] + (j.ended > j.started ? ` after ${span(j.ended - j.started)}` : ''), j.uses ? `${j.uses} step${j.uses > 1 ? 's' : ''}` : '', j.tokens ? tokens(j.tokens) : ''].filter(Boolean).join(' · ')
 function drawJobs() {
   const on = jobs.filter(jobLive), a = on.filter(j => j.type === 'local_agent').length, c = on.length - a, n = (k, w) => k ? `${k} ${w}${k > 1 ? 's' : ''}` : ''
-  if ($('jobs').hidden !== !on.length) { $('jobs').hidden = !on.length; foot() }
+  $('jobs').hidden = !on.length
   $('jobs').children[0].textContent = on.length; $('jobs').children[1].textContent = `${[n(a, 'agent'), n(c, a ? 'command' : 'background task')].filter(Boolean).join(' and ')} running`
   for (const j of jobs) { const d = j.tool && tools.get(j.tool); if (!d) continue; d.agent ||= j.type === 'local_agent' ? j.id : null
     let t = d.querySelector('summary .prog'); if (jobLive(j) && j.type === 'local_agent') { if (!t) d.firstChild.append(t = el('em', { className: 'prog' })); t.textContent = j.now || 'Starting…' } else t?.remove() }
@@ -1726,20 +1901,22 @@ function fillJobs() {
   if (!kids.length) kids.push(jobsBox.none ??= el('p', { textContent: 'No agents or background commands in this chat yet.' }))
   if (kids.length !== jobsBox.children.length || kids.some((k, i) => k !== jobsBox.children[i])) jobsBox.replaceChildren(...kids)
 }
-async function stopJob(job, b) { b.disabled = true; b.textContent = 'Stopping…'; try { await req('tasks', { id, stop: job }) } catch (e) { toast(e.message); b.disabled = false; b.textContent = 'Stop' } }
+async function stopJob(job, b, chat = id) { b.disabled = true; b.textContent = 'Stopping…'; try { await req('tasks', { id: chat, stop: job }) } catch (e) { toast(e.message); b.disabled = false; b.textContent = 'Stop' } }
 function tasksSheet() {
   jobsBox = Object.assign(el('div', { className: 'jobs' }), { rows: new Map(), heads: {} }); fillJobs()
   sheet('Tasks and agents', jobsBox, st.busy && st.live ? btn('sec', 'Move current work to the background', async () => { try { await req('tasks', { id, background: true }); toast('Moved to the background') } catch (e) { toast(e.message) } }) : null, done())
 }
 // One agent's transcript or one command's output, followed live while it runs.
-function jobView(job, about) {
-  const chat = id, find = () => jobs.find(j => j.id === job), out = el('div', { className: 'jobout' }), facts = el('p', { className: 'facts' }), agent = find()?.type !== 'local_bash', kids = []
+// `far`: a job of a chat that is not the open one, from the Agents map.
+const jobOf = (c, j) => jobView(j.id, j.about, { id: c.id, live: c.live, job: { ...j, type: j.kind === 'agent' ? 'local_agent' : 'local_bash', agent: j.type, status: 'running', now: '' } })
+function jobView(job, about, far) {
+  const chat = far ? far.id : id, find = () => far ? far.job : jobs.find(j => j.id === job), out = el('div', { className: 'jobout' }), facts = el('p', { className: 'facts' }), agent = find()?.type !== 'local_bash', kids = []
   let seen = 0, last = null, busy = false
-  const stop = find() && jobLive(find()) && st.live ? btn('sec', 'Stop', e => stopJob(job, e.target)) : null
+  const stop = find() && jobLive(find()) && (far ? far.live : st.live) ? btn('sec', 'Stop', e => stopJob(job, e.target, chat)) : null
   out.append(el('p', { className: 'hint', textContent: 'Loading…' }))
-  sheet(about || 'Task', facts, out, el('div', { className: 'btns' }, btn('sec', 'All tasks', tasksSheet), stop), done())
+  sheet(about || 'Task', facts, out, el('div', { className: 'btns' }, far ? btn('sec', 'Open the chat', () => { close(); M.show('chat'); openChat(chat) }) : btn('sec', 'All tasks', tasksSheet), stop), done())
   const step = async () => {
-    if (!out.isConnected || id !== chat) return clearInterval(timer)
+    if (!out.isConnected || !far && id !== chat) return clearInterval(timer)
     const j = find(); facts.textContent = j ? [jobFacts(j), jobLive(j) ? j.now : ''].filter(Boolean).join(' · ') : ''; if (!j || !jobLive(j)) stop?.remove()
     if (busy || !up || (last === 'over' )) return
     busy = true; const over = !j || !jobLive(j)
@@ -1838,11 +2015,12 @@ function paint() { wake(); pulse();
   const has = T.value.trim() || pics.length || files.length
   document.querySelector('main>header').classList.toggle('chat', !!id)
   $('title').children[0].textContent = id ? title || 'Chat' : 'New chat'
-  const away = M && M.view() !== 'chat'; if (away) $('title').children[0].textContent = M.view() === 'term' ? 'Terminal' : 'Stats'
+  const away = M && M.view() !== 'chat'; if (away) $('title').children[0].textContent = { term: 'Terminal', map: 'Agents map' }[M.view()] || 'Stats'
   $('title').children[1].textContent = (id && where ? `Open in ${where} · ` : st.tasks ? `${st.tasks} in background · ` : st.percent >= 50 ? `${Math.round(st.percent)}% of context used · ` : '') + short(cwd)
-  $('sug').hidden = !(st.suggestion && st.live && !st.busy && !has && !asks.length); if ($('sug').lastElementChild.textContent !== (st.suggestion || '')) $('sug').lastElementChild.textContent = st.suggestion || ''
+  $('sug').hidden = !(st.suggestion && !hand && st.live && !st.busy && !has && !asks.length); if ($('sug').lastElementChild.textContent !== (st.suggestion || '')) $('sug').lastElementChild.textContent = st.suggestion || ''
   $('mode').textContent = modes()[mode]?.[0] || mode; $('mode').classList.toggle('danger', mode === 'bypassPermissions')
-  const cur = info(model), says = [cur?.value === 'default' ? A() ? 'Default' : cur.description.split(' · ')[0] || 'Default' : cur?.name || model && nice(model) || 'Default', effort && (!cur && model || cur?.efforts?.includes(effort)) ? EFFORT[effort] || effort : '', fast && cur?.fast ? 'Fast' : ''].filter(Boolean).join(' · '), M1 = $('model'); if (M1.title !== says || M1.k !== agent) { M1.title = says; M1.k = agent; M1.replaceChildren(...(A() ? [face(agent)] : []), says) }
+  const cur = info(model), says = [cur?.value === 'default' ? A() ? 'Default' : cur.description.match(/currently ([^)]+)/)?.[1] || cur.description.split(' · ')[0] || 'Default' : cur?.name || model && nice(model) || 'Default', effort && (!cur && model || cur?.efforts?.includes(effort)) ? EFFORT[effort] || effort : '', fast && cur?.fast ? 'Fast' : ''].filter(Boolean).join(' · '), M1 = $('model'); if (M1.title !== says || M1.k !== agent) { M1.title = says; M1.k = agent; M1.replaceChildren(...(A() ? [face(agent)] : []), says) }
+  followPick()
   T.placeholder = `Message ${A() ? who() : 'Claude Code'}`
   $('send').disabled = !up || !has || !!pending
   $('stop').hidden = !(st.busy && st.live); $('send').hidden = !$('stop').hidden && !has
@@ -1854,7 +2032,7 @@ const vv = window.visualViewport
 // ---------- the on-screen keyboard ----------
 // Where the browser allows it, the keyboard slides over the page and the page keeps its size. Only the message bar rides up on top of it, and the
 // chat moves along when it is at its end. Nothing is laid out again while the keyboard moves.
-const VK = matchMedia('(pointer:coarse)').matches ? navigator.virtualKeyboard : null, RIDE = { duration: 360, easing: GLIDE }, spacer = el('div', { id: 'lift' }); let kbH = 0
+const VK = matchMedia('(pointer:coarse)').matches ? navigator.virtualKeyboard : null, RIDE = { duration: 300, easing: GLIDE }, spacer = el('div', { id: 'lift' }); let kbH = 0
 // Now and then the browser makes the page smaller for the keyboard as well. The bar is then above it already and must not go up a second time.
 // That stays so until this keyboard is gone, because the two reports come in any order.
 let told = 0, shrunk = false
@@ -1894,12 +2072,17 @@ const fit = () => {
 }
 if (vv) { vv.addEventListener('resize', () => { fitAf ||= requestAnimationFrame(fit) }); fit() }
 
-const AG = agentPages({ face, el, btn, card, h3, req, toast, toggle, sheet, opt, shut, close, copyText, ago, setup: () => settings('agents') })
-M = more({ shape, hold, buzz, $, el, btn, icon, store, req, toast, toastDo, sheet, done, close, toggle, h3, card, line, segment, bar, clock, short, base, sizeOf, still, side, fill, openChat, newChat, openFiles, showFiles, settings, here, paint: () => paint(), mention: mention1,
+// What Claude Code has of its own, for its page among the agents.
+const CLAUDE = [['Account', 'user-circle', () => usageSheet()], ['Connectors', 'plugs-connected', null], ['Memory', 'notebook', () => memorySheet()], ['Rules', 'shield-check', () => rulesSheet()], ['Reply style', 'pen-nib', () => styleSheet()]].map(([n, pic, f]) => [n, pic, f ? () => { close(); f() } : () => goPage('connectors', setDepth === 1 ? 1 : 0)])
+const AG = agentPages({ curve: GLIDE, thick, clock, tint: petTint, buzz, open: (a, what) => inTerm({ id: a }, what), here: everyone, now: () => agent, use: k => { close(); useAgent(k, true) }, stats: k => { close(); M.openStats(k) }, claude: CLAUDE, limits: () => (store.get('usage', null)?.limits || []).filter(l => (l.agent || 'claude') === 'claude'),
+  missing: () => missing.map(a => ({ ...a, gone: true, state: agentState({ ...a, gone: true }) })), need: a => { close(); needs(a) }, ph, icon, copyText, still, face, el, btn, h3, req, toast, ago })
+M = more({ curve: GLIDE, label, agent: () => agent, job: jobOf, face, tint: petTint, order, onIt: LOOK.onIt, agentName, shape, hold, buzz, $, el, btn, icon, store, req, toast, toastDo, sheet, done, close, toggle, h3, card, line, segment, bar, clock, short, base, sizeOf, still, side, fill, openChat, newChat, openFiles, showFiles, settings, here, paint: () => paint(), mention: mention1,
   cwd: () => cwd, list: () => list, usage: () => homeUsage(true), keyboard: h => keyboard(h), online: async () => { for (let i = 0; i < 100 && !up; i++) await new Promise(r => setTimeout(r, 100)); return up }, filesOn: () => filesOn, filesAt: () => filesAt, filesBack: () => filesBack(), reloadFiles: () => filesOn || filesPos() === 'popup' && $('sheet').open ? filesSheet(filesAt, 'again') : 0, earlyFiles: () => { if (!filesOn && M.full()) filesSheet(cwd, 'early') } })
 addEventListener('orientationchange', () => { tall = open0 = 0 })
 // The chat runs on behind the header, so the header and the shade below it are one.
 { const h = document.querySelector('main>header'), n = $('net'), f = () => document.documentElement.style.setProperty('--head', h.offsetHeight + (n.hidden ? 0 : n.offsetHeight) + 'px'), o = new ResizeObserver(() => { f(); if (stick) bottom(); pin(); fitHome() }); o.observe(h); o.observe(n); f() }
+// A suggestion, running tasks or a question above the message bar: the chat makes room at once and glides up, so nothing lies on the buttons under a reply.
+{ const seen = new ResizeObserver(() => { const s = $('scroll'), at = s.scrollTop; foot(); const d = s.scrollTop - at; if (d > 0 && stick && begun && id && !still()) for (const n of ['log', 'live', 'work']) $(n).animate([{ transform: `translate3d(0,${d}px,0)` }, { transform: 'none' }], RIDE) }); for (const n of ['cards', 'jobs', 'sug', 'chips', 'pics']) seen.observe($(n)) }
 document.querySelector('footer').addEventListener('transitionend', e => { if (e.target.tagName === 'FOOTER') foot() })
 hello(); paint(); slim(); begun = true; foot(); bell()
 $('log').addEventListener('click', e => { const a = e.target.closest('.md code'); if (a && !a.closest('pre') && /^[~.\w/-]*[\w-]+\.\w{1,8}(:\d+)?$/.test(a.textContent) && !getSelection().toString()) fileSheet(a.textContent.replace(/:\d+$/, ''), true) })

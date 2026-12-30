@@ -12,7 +12,7 @@ const kids = pid => { try { return fs.readFileSync(`/proc/${pid}/task/${pid}/chi
 const free = t => { const used = new Set([...terms.values()].map(x => x.title)); let n = 1, s = t; while (used.has(s)) s = `${t} ${++n}`; return s }
 
 export class Term {
-  constructor({ cwd, title, cmd, env, cols = 80, rows = 24, chat }) {
+  constructor({ cwd, title, cmd, env, cols = 80, rows = 24, chat, type }) {
     if (terms.size >= MAX) throw new Error(`Up to ${MAX} terminals can be open. Close one first`)
     this.id = randomUUID(); this.cwd = cwd; this.title = free(title); this.chat = chat; this.buf = []; this.len = 0; this.clients = new Set(); this.at = this.started = Date.now(); this.pid = 0; this.over = null
     this.p = spawn('python3', ['-u', path.join(HERE, 'ptyrun.py'), cols, rows, cwd, ...cmd].map(String), { env: { ...env, TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: env.LANG || 'C.UTF-8' }, stdio: ['pipe', 'pipe', 'pipe', 'pipe'] })
@@ -23,6 +23,8 @@ export class Term {
     for (const s of [this.p.stdin, this.p.stdio[3]]) s.on('error', () => {})
     this.p.on('error', e => this.end(`Python 3 is needed for the terminal (${e.message})`)); this.p.on('close', c => this.end('', c))
     terms.set(this.id, this)
+    // `type`: a command that is typed and left there. It waits until the shell has shown its prompt, and never presses Enter.
+    if (type) { const t0 = Date.now(), t = setInterval(() => { if (this.over) return clearInterval(t); if (!(this.len && Date.now() - this.at > 350) && Date.now() - t0 < 5000) return; clearInterval(t); this.p.stdin.write(String(type).replace(/[\x00-\x1f\x7f]/g, ' ')) }, 100) }
   }
   end(why, code) { if (this.over) return; this.over = { why, code }; for (const w of this.clients) w.send(JSON.stringify({ over: why || `Ended${code ? ` with code ${code}` : ''}` })); terms.delete(this.id) }
   get busy() { return !!this.pid && kids(this.pid).length > 0 }          // something runs in the shell

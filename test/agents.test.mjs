@@ -35,8 +35,8 @@ test('ACP agents', async t => {
     await c.say('run it', { id }); await c.ask(); c.tx({ t: 'stop', id }); await c.idle(); assert.ok(c.got.some(m => m.t === 'asked'))
   })
   await t.test('can be installed and signed in to from a terminal, with fixed commands only', async () => {
-    c.tx({ t: 'list' }); assert.ok((await wait(() => c.last('agents')?.missing)).some(a => a.id === 'gemini' && a.npm)); const x = await c.rpc('termOpen', { cwd: P.work, agent: 'codex', what: 'login' }); assert.equal(x.title, 'Sign in'); await c.rpc('termClose', { id: x.id })
-    await assert.rejects(c.rpc('termOpen', { cwd: P.work, agent: 'fake', what: 'install' }), /does not know/); await assert.rejects(c.rpc('termOpen', { cwd: P.work, agent: 'gemini; id', what: 'install' }), /does not know/)
+    c.tx({ t: 'list' }); assert.ok((await wait(() => c.last('agents')?.missing)).some(a => a.id === 'antigravity' && a.cmd)); const x = await c.rpc('termOpen', { cwd: P.work, agent: 'codex', what: 'login' }); assert.equal(x.title, 'Sign in'); await c.rpc('termClose', { id: x.id })
+    await assert.rejects(c.rpc('termOpen', { cwd: P.work, agent: 'fake', what: 'install' }), /does not know/); await assert.rejects(c.rpc('termOpen', { cwd: P.work, agent: 'antigravity; id', what: 'install' }), /does not know/)
   })
   await t.test('say how to sign in', async () => { const x = await P.client(); await x.say('hello', { agent: 'out' }); await x.idle(); assert.match(note(x), /not signed in/) })
   await t.test('work with find, export, rename and archive, and refuse what only Claude Code can do', async () => {
@@ -72,6 +72,11 @@ test('llama.cpp', async t => {
   await t.test('asks before commands, and never runs one in read only', async () => {
     await use('run_command', { command: 'echo hi; exit 3' }, { id }); const a = await c.ask(); c.tx({ t: 'answer', id, ask: a.id, allow: true }); await c.idle(); assert.match(texts(c).at(-1), /hi\nExit code 3/)
     c.tx({ t: 'mode', id, mode: 'plan' }); await use('run_command', { command: 'touch no' }, { id }); await c.idle(); assert.ok(!fs.existsSync(path.join(P.work, 'no'))); assert.ok(!L.seen.at(-1).tools.some(x => x.function.name === 'run_command'))
+  })
+  await t.test('a mode picked just before a message counts for it', async () => {
+    const both = async (mode, name, x) => { c.ws._socket.cork(); c.tx({ t: 'mode', id, mode }); const s = use(name, x, { id }); c.ws._socket.uncork(); await s; await c.idle() }
+    await both('acceptEdits', 'write_file', { path: 'now.txt', text: 'B' }); assert.ok(fs.existsSync(path.join(P.work, 'now.txt')))
+    await both('plan', 'write_file', { path: 'never.txt', text: 'B' }); assert.ok(!fs.existsSync(path.join(P.work, 'never.txt')))
   })
   await t.test('stops a reply and a command, and can go on', async () => {
     await c.say('hang', { id }); await wait(() => c.got.some(m => m.t === 'delta')); c.tx({ t: 'stop', id }); await c.idle(); assert.match(note(c), /Stopped/)

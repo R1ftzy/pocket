@@ -4,7 +4,7 @@
 const legs = ['....ll......ll....', '....ll......ll....', '....ll......ll....']
 const PETS = {
   // a star with four points, and its small twin
-  gemini: { ink: { a: '#a48df5', c: '#cf9cf0', b: '#7ba4f7', p: '#f3a6d4', e: '#3b2a6b', '>': '#f7d26c' }, art: ['........cc......>.', '.......cccc....>>>', '.......cccc.....>.', '......aaaaaa......', '.....aaaaaaaa.....', '...aaaaxaaxaaaa...', '.aaaaaaxaaxaaaaaa.', '...aaapaeeapaaa...', '.....bbbbbbbb.....', '......bbbbbb......', '.......bbbb.......', '.......bbbb.......', '........bb........'] },
+  antigravity: { ink: { a: '#a48df5', c: '#cf9cf0', b: '#7ba4f7', p: '#f3a6d4', e: '#3b2a6b', '>': '#f7d26c' }, art: ['........cc......>.', '.......cccc....>>>', '.......cccc.....>.', '......aaaaaa......', '.....aaaaaaaa.....', '...aaaaxaaxaaaa...', '.aaaaaaxaaxaaaaaa.', '...aaapaeeapaaa...', '.....bbbbbbbb.....', '......bbbbbb......', '.......bbbb.......', '.......bbbb.......', '........bb........'] },
   // a llama with a blanket on its back
   llama: { ink: { a: '#d3a878', b: '#fff6e6', c: '#efdcbd', e: '#5b3d25', p: '#e8a08f', r: '#d8564f', y: '#f3c351', l: '#cdb48d' }, art: ['...a...a..........', '..aacccaa.........', '..caaaaac.........', '..cxaaaxc.........', '..cxaaaxc.........', '..pbbebbp.........', '...cbbbc..........', '...ccccc..........', '...ccccc......cc..', '...cccrryyrrccccc.', '...cccrryyrrccc...', '...ll.ll..ll.ll...', '...ll.ll..ll.ll...'] },
   // a whale
@@ -22,6 +22,10 @@ const PETS = {
 }
 // Agents you added yourself get a slime, in a colour of its own that stays the same.
 const slime = k => { const h = [...k].reduce((n, c) => (n * 31 + c.charCodeAt()) % 360, 7), c = l => `hsl(${h} 48% ${l}%)`; return { ink: { a: c(58), b: c(46), c: c(80), p: c(72), e: c(22), '<': c(46) }, art: ['..................', '.......aaaa.......', '.....aaaaaaaa.....', '....aaccaaaaaa....', '...aacaaaaaaaaa...', '...aaxaaaaaaxaa...', '..aaaxaaaaaaxaaa..', '..aapaaaeeaaapaa..', '.<aaaaaaeeaaaaaa>.', '.<aaaaaaaaaaaaaa>.', '.aaaaaaaaaaaaaaaa.', '.bbbbbbbbbbbbbbbb.', '..................'] } }
+// The colour that stands for each agent, on its page and in Stats. They stay apart from their neighbours in this order for colour-blind eyes too,
+// on light and on dark (checked by computation), so the bars in Stats are stacked in this order. A new one goes to the end.
+const TINTS = { claude: '#d86f4b', codex: '#7229d3', opencode: '#02a695', deepseek: '#3f7de0', goose: '#825d03', antigravity: '#d21091', llama: '#3c9822', cursor: '#ab89e2', copilot: '#1c774c', qwen: '#fe5792' }
+export const tint = k => TINTS[k] || slime(k).ink.a, order = k => { const i = Object.keys(TINTS).indexOf(k); return i < 0 ? 99 : i }
 // The parts as [x, y, width, height, colour], one for each run of the same letter.
 const cache = new Map()
 export function pet(k) {
@@ -63,10 +67,12 @@ const dotAt = (t, works) => {
 // One clock for all of them, so two on the page always look the same. Twelve pictures a second, as sprites have.
 // It looks for the dots on the page each time: one that is taken off and put back later goes on moving.
 const all = document.getElementsByClassName('dotty'); let tick = 0
-const drawDot = s => { const works = s.classList.contains('type'); dotAt(window.still?.() ? 0 : Date.now() % 145e8, works).forEach(([c, d], i) => { s.dot[i].setAttribute('fill', c); s.dot[i].setAttribute('d', d); if (i === 2) for (const a of s.querySelectorAll('.arm')) a.setAttribute('fill', c) }) }
-const beat = () => { if (!document.hidden && !window.still?.()) for (const s of all) if (s.dot) drawDot(s) }
+// Only what changed is written, and the dot is a layer of its own (app.css): or the glass and the row around it would be drawn again twelve times a second, and flicker.
+const drawDot = s => { const works = s.classList.contains('type'), was = s.was ||= []; dotAt(window.still?.() || s.classList.contains('still') ? 3 * EACH : Date.now() % 145e8, works).forEach(([c, d], i) => { const k = c + d; if (was[i] === k) return; was[i] = k; s.dot[i].setAttribute('fill', c); s.dot[i].setAttribute('d', d); if (i === 2) for (const a of s.querySelectorAll('.arm')) a.setAttribute('fill', c) }) }
+const beat = () => { if (!document.hidden && !window.still?.()) for (const s of all) if (s.dot && (!s.checkVisibility || s.checkVisibility({ visibilityProperty: true }))) drawDot(s) }
 // `lap`: the laptop and the hands, for while it works.
 export function dotPet(s, ...lap) {
   s.dot = Array.from({ length: 5 }, () => document.createElementNS('http://www.w3.org/2000/svg', 'path')); s.append(...s.dot, ...(s.classList.contains('type') ? lap : []))
-  s.classList.add('dotty'); drawDot(s); tick ||= setInterval(beat, 83); return s
+  drawDot(s); if (s.classList.contains('still')) return s          // where the other figures rest it rests too, as the pink heart
+  s.classList.add('dotty'); tick ||= setInterval(beat, 83); return s
 }

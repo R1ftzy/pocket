@@ -15,7 +15,7 @@ command -v node >/dev/null || die "Node.js is not installed (version 20 or newer
 [ "$(node -p 'process.versions.node.split(".")[0]')" -ge 20 ] || die "Node.js $(node -v) is too old; version 20 or newer is needed."
 command -v npm >/dev/null || die "npm is not installed."
 claude=$(command -v claude || true); [ -n "$claude" ] || [ ! -x "$HOME/.local/bin/claude" ] || claude=$HOME/.local/bin/claude
-[ -n "$claude" ] || echo "Note: Claude Code is not installed for $me. Pocket can still use other agents, such as Codex, Gemini CLI or llama.cpp."
+[ -n "$claude" ] || echo "Note: Claude Code is not installed for $me. Pocket can still use other agents, such as Codex, Antigravity CLI or llama.cpp."
 command -v python3 >/dev/null || echo "Note: Python 3 is not installed; the terminal in Pocket needs it."
 # With sudo Pocket is a system service. Without it, a service of your user. Without systemd, you start it yourself.
 how=none
@@ -52,7 +52,7 @@ fi
 say "Installing the service '$svc'"
 if [ $how = user ]; then unit=$HOME/.config/systemd/user/$svc.service; mkdir -p "$(dirname "$unit")"; want=default.target; else unit=/etc/systemd/system/$svc.service; want=multi-user.target; fi
 # The programs you can start in this terminal must also be found by the service.
-paths=$(dirname "$(command -v node)"); for c in "$claude" $(command -v codex gemini opencode qwen copilot cursor-agent goose cloudflared tailscale 2>/dev/null || true); do [ -n "$c" ] && case ":$paths:" in *":$(dirname "$c"):"*) ;; *) paths=$paths:$(dirname "$c");; esac; done
+paths=$(dirname "$(command -v node)"); for c in "$claude" $(command -v codex agy opencode qwen copilot cursor-agent goose cloudflared tailscale 2>/dev/null || true); do [ -n "$c" ] && case ":$paths:" in *":$(dirname "$c"):"*) ;; *) paths=$paths:$(dirname "$c");; esac; done
 root tee "$unit" >/dev/null <<UNIT
 [Unit]
 Description=Pocket: phone front end for coding agents

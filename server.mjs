@@ -11,10 +11,12 @@ import { WebSocketServer } from 'ws'
 import * as push from './push.mjs'
 import { serveFont } from './gfont.mjs'
 import { makeRpc, download, saved, save, receive } from './extras.mjs'
+import { makeMap } from './map.mjs'
 import { terms } from './term.mjs'
 import { projects } from './projects.mjs'
 import { makeAgents, which } from './agents/index.mjs'
 import { makeGate } from './gate.mjs'
+import { makeHandoff, wrap, unwrap } from './handoff.mjs'
 import { query, listSessions, getSessionInfo, getSessionMessages, renameSession } from '@anthropic-ai/claude-agent-sdk'
 
 const PORT = Number(process.env.PORT || 8123)
@@ -46,6 +48,7 @@ const FILES = {
   '/katex.js': [nm('katex/dist/katex.mjs'), 'text/javascript; charset=utf-8'],
   '/hljs.js': [nm('@highlightjs/cdn-assets/es/highlight.min.js'), 'text/javascript; charset=utf-8'],
   '/agents.js': [path.join(HERE, 'public/agents.js'), 'text/javascript; charset=utf-8'],
+  '/map.js': [path.join(HERE, 'public/map.js'), 'text/javascript; charset=utf-8'],
   '/pets.js': [path.join(HERE, 'public/pets.js'), 'text/javascript; charset=utf-8'],
   '/sw.js': [path.join(HERE, 'public/sw.js'), 'text/javascript; charset=utf-8'],
   '/manifest.json': [path.join(HERE, 'public/manifest.json'), 'application/manifest+json'],
@@ -62,7 +65,7 @@ const CSP = `default-src 'none'; script-src 'self' 'sha256-${createHash('sha256'
 const TERM_CSP = CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")
 // Each release gets its own script addresses, so an old cached script can never run with a new page.
 // Worked out again whenever one of the files changes, so an update of the page needs no restart.
-const PARTS = ['index.html', 'app.js', 'more.js', 'share.js', 'agents.js', 'pets.js', 'app.css', 'theme.js', 'term.html', 'term.js'].map(f => path.join(HERE, 'public', f)); let verAt = '', ver = ''
+const PARTS = ['index.html', 'app.js', 'more.js', 'share.js', 'agents.js', 'pets.js', 'map.js', 'app.css', 'theme.js', 'term.html', 'term.js'].map(f => path.join(HERE, 'public', f)); let verAt = '', ver = ''
 const version = () => { try { const at = PARTS.map(f => fs.statSync(f).mtimeMs).join(); if (at !== verAt) { ver = PARTS.reduce((h, f) => h.update(fs.readFileSync(f)), createHash('sha256').update(fs.readFileSync(import.meta.filename))).digest('hex').slice(0, 12); verAt = at } } catch {} return ver }
 // Text goes out packed, once per version of a file. A browser that still has that version gets a short "unchanged".
 const packed = new Map()
@@ -98,6 +101,7 @@ const slim = (v, n = 6000) => typeof v === 'string' ? cut(v, n) : Array.isArray(
 const asText = c => typeof c === 'string' ? c : Array.isArray(c) ? c.map(b => b.type === 'text' ? b.text : `[${b.type}]`).join('\n') : ''
 
 function userText(t) {
+  const hand = unwrap(t); if (hand) return hand
   const cmd = t.match(/<command-name>\s*(.*?)\s*<\/command-name>/s)
   if (cmd) return { k: 'user', text: (cmd[1] + ' ' + (t.match(/<command-args>(.*?)<\/command-args>/s)?.[1] || '')).trim() }
   const out = t.match(/^\s*<local-command-std(?:out|err)>(.*?)<\/local-command-std/s)
@@ -268,7 +272,7 @@ function diskJobs(id, running) {
       const a = n.match(/^agent-([\w-]+)\.meta\.json$/)?.[1]; if (!a) continue
       try {
         const m = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8')), s = fs.statSync(path.join(dir, `agent-${a}.jsonl`)), on = running && !m.finished && Date.now() - s.mtimeMs < 15 * 60e3
-        out.push({ id: a, type: 'local_agent', agent: m.agentType, about: cut(m.description || m.agentType || 'Agent', 200), tool: m.toolUseId, status: on ? 'running' : m.finished ? 'completed' : 'stopped', started: Math.round(s.birthtimeMs), ended: on ? null : Math.round(s.mtimeMs) })
+        out.push({ id: a, type: 'local_agent', agent: m.agentType, about: cut(m.description || m.agentType || 'Agent', 200), tool: m.toolUseId, depth: m.spawnDepth || 1, status: on ? 'running' : m.finished ? 'completed' : 'stopped', started: Math.round(s.birthtimeMs), ended: on ? null : Math.round(s.mtimeMs) })
       } catch {}
     }
   } catch {}
@@ -347,15 +351,16 @@ class Live {
   say(d) { this.words = (this.words || '') + d; this.wt ||= setTimeout(() => this.flush(), 70) }
   flush() { clearTimeout(this.wt); this.wt = 0; const d = this.words; this.words = ''; if (d) for (const c of clients) if (c.watch === this.id) c.visible === false ? c.behind = true : c.tx({ t: 'delta', d, id: this.id }) }
   add(items) { if (items.length) { this.items.push(...items); this.emit({ t: 'items', items }) } }
-  state() { return { busy: this.busy, mode: this.mode, model: this.model, effort: this.effort, fast: this.fast, think: this.think, percent: this.percent, fastState: this.fastState, suggestion: this.suggestion, tasks: this.tasks, live: !this.closed } }
+  state() { return { busy: this.busy, mode: this.mode, model: this.model, effort: this.effort, fast: this.fast, think: this.think, percent: this.percent, fastState: this.fastState, suggestion: this.suggestion, tasks: this.tasks, live: !this.closed, by: this.by } }
   setBusy(b) { this.busy = b; this.touched = Date.now(); this.emit({ t: 'state', ...this.state() }); pushList() }
 
-  send(text, images) {
+  send(text, images, hand) {
     const content = images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.type, data: i.data } }))
     if (text) content.push({ type: 'text', text })
+    if (hand) content.unshift({ type: 'text', text: wrap(hand) })
     const u = randomUUID()
     this.inbox.push({ type: 'user', uuid: u, message: { role: 'user', content }, parent_tool_use_id: null })
-    this.add([{ k: 'user', text, images: images.length || undefined, u, at: Date.now() }])
+    this.add([...(hand ? [{ ...hand.item, u }] : []), { k: 'user', text, images: images.length || undefined, u, at: Date.now() }])
     this.suggestion = ''; this.setBusy(true)
     this.wake?.()
   }
@@ -374,7 +379,6 @@ class Live {
   async tune({ model = '', effort = '', fast = false, think = true }) {
     if (model !== this.model) { await this.q.setModel(model || undefined); this.model = model }
     if (effort !== this.effort || fast !== this.fast || think !== this.think) { await this.q.applyFlagSettings({ effortLevel: effort || null, fastMode: fast || null, alwaysThinkingEnabled: think ? null : false }); this.effort = effort; this.fast = fast; this.think = think; this.fastState = null }
-    this.emit({ t: 'state', ...this.state() })
   }
   answer({ ask, allow, always, message, answers }) {
     const a = this.asks.get(ask); if (!a) return
@@ -462,7 +466,8 @@ setInterval(() => {
 
 const STATE = process.env.POCKET_STATE || path.join(HOME, '.local/state/pocket')
 const hasClaude = () => !!which(CLAUDE)
-const agents = makeAgents({ hasClaude, STATE, Live, cleanEnv, clients, pushList: () => pushList(), about: PICS, cut, slim })
+const agents = makeAgents({ hasClaude, STATE, Live, cleanEnv, clients, pushList: () => pushList(), about: PICS, cut, slim, handed: id => handoff.text(id) })
+const handoff = makeHandoff({ STATE, read: async id => lives.get(id)?.items || await history(id), info: chatInfo, nameOf: id => agents.has(id) ? agents.name(id) : 'Claude' })
 
 // ---------- websocket API ----------
 const project = projects({ HOME, CONFIG, file: path.join(process.env.POCKET_STATE || path.join(HOME, '.local/state/pocket'), 'projects.json'), changed: () => pushList() })
@@ -505,9 +510,12 @@ function checkDir(p) {
   return d
 }
 
-const rpc = makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, history, openElsewhere, pushList, probe, agents, chatInfo, gate: () => gate })
+const rpc = makeRpc({ map: makeMap({ lives, openElsewhere, transcript, diskJobs }), lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, history, openElsewhere, pushList, probe, agents, chatInfo, handoff, gate: () => gate })
 // What works in chats of agents other than Claude Code.
 const SHARED = new Set(['read', 'changes', 'find', 'export', 'share', 'sharePut', 'shareEnd', 'project', 'archive', 'unread', 'remove', 'marks', 'tasks'])
+// A change of mode or model takes a moment. A message sent right after it waits for it, or it would run with the old mode.
+// Changes go one after the other. `by` marks the pick, so the page knows which of its picks the state already has in it, also when the change failed.
+const change = (l, by, f) => { const p = Promise.resolve(l.changing).then(f).finally(() => { l.by = String(by || '').slice(0, 20); l.emit({ t: 'state', ...l.state() }) }); l.changing = Promise.race([p.catch(() => {}), new Promise(r => setTimeout(r, 10e3).unref())]); return p }
 const api = {
   async rpc(c, m) {
     if (!Object.hasOwn(rpc, m.do)) return c.tx({ t: 're', r: m.r, error: 'Unknown request' })
@@ -532,12 +540,17 @@ const api = {
     if (!text && !images.length) return
     const mode = MODES.includes(m.mode) ? m.mode : 'default'
     const pick = { mode, model: typeof m.model === 'string' ? m.model : '', effort: EFFORTS.includes(m.effort) ? m.effort : '', fast: m.fast === true, think: m.think !== false }
-    let l = m.id && lives.get(m.id)
+    let l = m.id && lives.get(m.id), hand = null
     if (!l) {
       if (m.id && !UUID.test(m.id)) throw new Error('Bad chat id')
+      // A new chat that takes another one along. That one is only read.
+      const fresh = m.id || randomUUID(); if (!m.id && m.from) {
+        if (!UUID.test(m.from)) throw new Error('Bad chat id'); const to = String(m.agent || 'claude'); lives.get(m.from)?.flush()
+        hand = await handoff.make(m.from, fresh, { room: to === 'llama' ? 12000 : 60000, busy: !!(lives.get(m.from)?.busy || openElsewhere().get(m.from)?.busy), next: to === 'claude' ? 'Claude' : agents.names()[to] || to })
+      }
       if (agents.has(m.id) || !m.id && m.agent && m.agent !== 'claude') {
         const old = m.id ? agents.info(m.id) : null
-        const made = await (starting.get(m.id) || (() => { const p = agents.start({ id: m.id || randomUUID(), agent: old?.agent || String(m.agent), cwd: checkDir(old?.cwd || m.cwd), ...pick, effort: typeof m.effort === 'string' ? m.effort.slice(0, 40) : '', saved: !!old }).then(x => { lives.set(x.id, x); return x }).finally(() => starting.delete(m.id)); if (m.id) starting.set(m.id, p); return p })())
+        const made = await (starting.get(m.id) || (() => { const p = agents.start({ id: fresh, agent: old?.agent || String(m.agent), cwd: checkDir(old?.cwd || m.cwd), ...pick, effort: typeof m.effort === 'string' ? m.effort.slice(0, 40) : '', saved: !!old }).then(x => { lives.set(x.id, x); return x }).finally(() => starting.delete(m.id)); if (m.id) starting.set(m.id, p); return p })())
         l = made
       } else if (m.id) {
         const other = openElsewhere().get(m.id)
@@ -548,19 +561,20 @@ const api = {
         const cwd = checkDir(info.cwd)
         l = lives.get(m.id)                      // a second tap may have started it while we were reading
         if (!l || m.fork) { l = new Live({ id: m.fork ? randomUUID() : m.id, cwd, ...pick, items, resume: m.id, fork: m.fork }); lives.set(l.id, l) }
-      } else { l = new Live({ id: randomUUID(), cwd: checkDir(m.cwd), ...pick }); lives.set(l.id, l) }
+      } else { l = new Live({ id: fresh, cwd: checkDir(m.cwd), ...pick }); lives.set(l.id, l) }
       if (c.watch !== l.id) { c.watch = l.id; await snapshot(c, l.id) }
     }
+    await l.changing                             // a mode or model picked just before must count for this message
     c.tx({ t: 'sent', n: m.n })
-    l.send(text, images)
+    l.send(text, images, hand)
   },
   async answer(c, m) { lives.get(m.id)?.answer(m) },
   async stop(c, m) { const l = lives.get(m.id); if (l?.busy) { l.stopping = true; await l.q.interrupt() } },
   async mode(c, m) {
     const l = lives.get(m.id); if (!l || !MODES.includes(m.mode)) return
-    try { const r = await l.q.setPermissionMode(m.mode); l.mode = r?.mode || m.mode } finally { l.emit({ t: 'state', ...l.state() }) }
+    await change(l, m.by, async () => { const r = await l.q.setPermissionMode(m.mode); l.mode = r?.mode || m.mode })
   },
-  async tune(c, m) { await lives.get(m.id)?.tune({ model: String(m.model || ''), effort: EFFORTS.includes(m.effort) || agents.has(m.id) && typeof m.effort === 'string' ? m.effort.slice(0, 40) : '', fast: m.fast === true, think: m.think !== false }) },
+  async tune(c, m) { const l = lives.get(m.id); if (l) await change(l, m.by, () => l.tune({ model: String(m.model || ''), effort: EFFORTS.includes(m.effort) || agents.has(m.id) && typeof m.effort === 'string' ? m.effort.slice(0, 40) : '', fast: m.fast === true, think: m.think !== false })) },
   async rename(c, m) { const t = String(m.title || '').trim().slice(0, 120); if (t && agents.has(m.id)) agents.rename(m.id, t); else if (t && UUID.test(m.id)) { await renameSession(m.id, t); pushList() } },
 }
 

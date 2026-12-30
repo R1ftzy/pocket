@@ -6,8 +6,8 @@ const MODES = {
   default: ['untrusted', 'workspace-write'], acceptEdits: ['on-request', 'workspace-write'],
   plan: ['on-request', 'read-only'], bypassPermissions: ['never', 'danger-full-access'],
 }
-const policy = (s, cwd) => s === 'read-only' ? { type: 'readOnly', networkAccess: false } : s === 'danger-full-access' ? { type: 'dangerFullAccess' }
-  : { type: 'workspaceWrite', writableRoots: [cwd], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false }
+const policy = (s, cwd, net) => s === 'read-only' ? { type: 'readOnly', networkAccess: false } : s === 'danger-full-access' ? { type: 'dangerFullAccess' }
+  : { type: 'workspaceWrite', writableRoots: [cwd], networkAccess: !!net, excludeTmpdirEnvVar: false, excludeSlashTmp: false }
 export const modes = [
   { id: 'default', name: 'Ask first', say: 'Asks before commands, except simple ones that only read' },
   { id: 'acceptEdits', name: 'Sandbox', say: 'Works freely in this folder, asks before it leaves the sandbox' },
@@ -30,6 +30,50 @@ export async function models(w) {
 export async function probe(o) {
   const w = await connect(o); try { const a = await w.call('account/read', { refreshToken: false }, 15e3).catch(() => null); return { models: await models(w).catch(() => []), signedOut: !!a && !a.account && a.requiresOpenaiAuth !== false } } finally { w.close() }
 }
+
+// ---------- the account and the settings, for the page of Codex ----------
+const SETS = [
+  { key: 'web_search', name: 'Web search', choices: [['disabled', 'Off'], ['cached', 'Stored pages'], ['live', 'Live']], ramp: true, value: 'cached' },
+  { key: 'sandbox_workspace_write.network_access', name: 'Internet for commands', say: 'In Ask first and Sandbox', value: false },
+  { key: 'model_verbosity', name: 'Length of replies', choices: [['low', 'Short'], ['medium', 'Normal'], ['high', 'Long']], ramp: true, value: 'medium' },
+  { key: 'model_reasoning_summary', name: 'Show its thoughts', choices: [['none', 'No'], ['concise', 'Short'], ['auto', 'Auto'], ['detailed', 'Long']], value: 'auto' },
+]
+const dig = (o, k) => k.split('.').reduce((x, p) => x?.[p], o)
+// A plan may have a window of five hours, of a week, or (the free one) of a month.
+export const span = m => !m ? { kind: 'other', name: 'Limit' } : m >= 40000 ? { kind: 'month', name: 'Monthly' } : m >= 10000 && m < 10200 ? { kind: 'week', name: 'Weekly' } : m >= 1440 ? { kind: 'd' + Math.round(m / 1440), name: m < 2160 ? 'Daily' : `${Math.round(m / 1440)} days` } : { kind: 'h' + Math.round(m / 60), name: `${Math.round(m / 60)} hours` }
+const windows = r => [r?.rateLimits?.primary, r?.rateLimits?.secondary].filter(Boolean).map(x => ({ ...span(x.windowDurationMins), percent: x.usedPercent, resets: x.resetsAt ? x.resetsAt * 1000 : 0 }))
+const speeds = l => { const t = new Map(l.flatMap(m => m.serviceTiers || []).map(x => [x.id, x.name || x.id])); return t.size ? { key: 'service_tier', name: 'Speed', say: 'Faster uses more of your limit', choices: [['', 'Normal'], ...t], value: '' } : null }
+export async function info(o) {
+  const w = await connect(o)
+  try {
+    const [a, c, l] = await Promise.all([w.call('account/read', { refreshToken: false }, 15e3), w.call('config/read', { includeLayers: false }, 15e3).catch(() => null), w.call('model/list', {}, 20e3).catch(() => ({ data: [] }))])
+    const r = a.account?.type === 'chatgpt' ? await w.call('account/rateLimits/read', undefined, 15e3).catch(() => null) : null, sets = [speeds(l.data), ...SETS].filter(Boolean)
+    return {
+      signedOut: !a.account && a.requiresOpenaiAuth !== false, account: a.account ? { name: a.account.email || (a.account.type === 'apiKey' ? 'API key' : 'Signed in'), plan: a.account.planType && a.account.planType !== 'unknown' ? a.account.planType : '' } : null,
+      limits: windows(r),
+      settings: c ? sets.map(s => { const v = dig(c.config, s.key), odd = v != null && (s.choices ? !s.choices.some(x => x[0] === v) : typeof v !== 'boolean'); return { ...s, value: v == null || odd ? s.value : v, odd } }) : [],
+    }
+  } finally { w.close() }
+}
+// Only how full the plan is. An account that pays with a key has no such limits.
+export async function limits(o) {
+  const w = await connect(o); try { const a = await w.call('account/read', { refreshToken: false }, 15e3); return a.account?.type === 'chatgpt' ? windows(await w.call('account/rateLimits/read', undefined, 15e3)) : [] } finally { w.close() }
+}
+export async function setting(o, key, value) {
+  const s = key === 'service_tier' ? { choices: null } : SETS.find(x => x.key === key); if (!s || (key === 'service_tier' ? !/^[\w-]{0,40}$/.test(value) : s.choices ? !s.choices.some(c => c[0] === value) : typeof value !== 'boolean')) throw new Error('Unknown setting')
+  const w = await connect(o); try { await w.call('config/value/write', { keyPath: key, value: value === '' ? null : value, mergeStrategy: 'replace' }, 15e3) } finally { w.close() }
+}
+// With a key it is done at once. Without one you get an address and a code; `done` settles when you have signed in there.
+export async function login(o, key) {
+  let ok, no; const done = new Promise((a, b) => { ok = a; no = b }); done.catch(() => {})
+  const w = await connect(o, { told: (m, p) => { if (m === 'account/login/completed') p.success ? ok() : no(new Error(p.error || 'The sign-in failed')) }, ended: e => no(e || new Error('The sign-in was ended')) })
+  try {
+    if (key) { await w.call('account/login/start', { type: 'apiKey', apiKey: key }, 20e3); w.close(); return {} }
+    const r = await w.call('account/login/start', { type: 'chatgptDeviceCode' }, 30e3), t = setTimeout(() => w.close(), 15 * 60e3); done.catch(() => {}).finally(() => { clearTimeout(t); w.close() })
+    return { url: r.verificationUrl, code: r.userCode, done, stop: () => w.close() }
+  } catch (e) { w.close(); throw e }
+}
+export async function logout(o) { const w = await connect(o); try { await w.call('account/logout', undefined, 15e3) } finally { w.close() } }
 
 export async function open(o, on) {
   let turn = null, turnId = null, thread = null, error = null; const files = new Map(), shown = new Set()
@@ -95,7 +139,9 @@ export async function open(o, on) {
     if (m === 'mcpServer/elicitation/request') return { action: 'decline', content: null }
     throw unknown(m)
   }
+  let net = false
   try {
+    net = await w.call('config/read', { includeLayers: false }, 15e3).then(r => r.config?.sandbox_workspace_write?.network_access === true, () => false)
     const s = settings(o), base = { cwd: o.cwd, model: o.model || null, approvalPolicy: s.approvalPolicy, sandbox: s.sandbox, developerInstructions: o.about || null }
     const r = o.remote ? await w.call('thread/resume', { threadId: o.remote, excludeTurns: true, ...base }, 60e3) : await w.call('thread/start', base, 60e3)
     thread = r.thread.id
@@ -108,7 +154,7 @@ export async function open(o, on) {
       error = null
       return new Promise((ok, no) => {
         turn = { ok, no }
-        w.call('turn/start', { threadId: thread, input, cwd: o.cwd, approvalPolicy: p.approvalPolicy, sandboxPolicy: policy(p.sandbox, o.cwd), model: s.model || null, effort: s.effort || null }).then(r => { if (turn) turnId = r.turn.id }, e => { turn = null; no(e) })
+        w.call('turn/start', { threadId: thread, input, cwd: o.cwd, approvalPolicy: p.approvalPolicy, sandboxPolicy: policy(p.sandbox, o.cwd, net), model: s.model || null, effort: s.effort || null }).then(r => { if (turn) turnId = r.turn.id }, e => { turn = null; no(e) })
       })
     },
     async stop() { if (turnId) await w.call('turn/interrupt', { threadId: thread, turnId }, 10e3) },

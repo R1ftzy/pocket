@@ -64,11 +64,11 @@ export async function open(o, on) {
       if (tools && /jinja|tools?\b.*(support|param)/i.test(why)) { tools = false; on.items([{ k: 'note', text: 'This model has no tools here, so it can only talk. Start llama-server with --jinja and a model that can call tools.' }]); return reply(mode, model, effort) }
       throw refused(api, r.status, why.slice(0, 600))
     }
-    const out = { role: 'assistant', content: '' }, calls = []; let buf = '', think = ''; const dec = new TextDecoder()
+    const out = { role: 'assistant', content: '' }, calls = []; let buf = '', think = '', used = null, by = ''; const dec = new TextDecoder()
     const line = l => {
       if (!l.startsWith('data:')) return; const d = l.slice(5).trim(); if (!d || d === '[DONE]') return
       const m = JSON.parse(d); if (m.error) throw new Error(m.error.message || 'The model stopped')
-      if (m.usage && size) on.percent(100 * m.usage.total_tokens / size)
+      if (m.model) by = m.model; if (m.usage) { used = m.usage; if (size) on.percent(100 * used.total_tokens / size) }
       const c = m.choices?.[0]?.delta; if (!c) return
       if (c.reasoning_content) { think += c.reasoning_content; on.delta('think', c.reasoning_content) }
       if (c.content) { out.content += c.content; on.delta('text', c.content) }
@@ -76,6 +76,7 @@ export async function open(o, on) {
     }
     try {
       for await (const b of r.body) { buf += dec.decode(b, { stream: true }); const l = buf.split('\n'); buf = l.pop(); for (const x of l) line(x) } if (buf) line(buf)
+      if (used) { const read = Math.min(used.prompt_tokens || 0, used.prompt_cache_hit_tokens ?? used.prompt_tokens_details?.cached_tokens ?? 0), u = { in: (used.prompt_tokens || 0) - read, out: used.completion_tokens || 0, read }, by1 = model || by; on.used?.({ model: by1, ...u, cost: api.cost ? api.cost(by1, u) : 0 }) }
     } catch (e) { if (api.mind) out.reasoning_content = think; if (out.content) talk.push(out); throw e }
     // Some services want the thoughts of earlier answers back, or they refuse the next message.
     if (api.mind) out.reasoning_content = think

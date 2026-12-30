@@ -1,4 +1,4 @@
-// Every agent that speaks the Agent Client Protocol (agentclientprotocol.com): Gemini CLI, Qwen Code, opencode, Copilot, Goose, Cursor and others.
+// Every agent that speaks the Agent Client Protocol (agentclientprotocol.com): Antigravity CLI, Qwen Code, opencode, Copilot, Goose, Cursor and others.
 import { Wire, unknown } from './wire.mjs'
 
 export const modes = [
@@ -10,8 +10,14 @@ export const modes = [
 const flat = o => (o?.options || []).flatMap(x => x.options || [x])
 const textOf = c => c?.type === 'text' ? c.text : c?.type === 'resource' ? c.resource?.text || '' : c?.type === 'resource_link' ? c.uri : c ? `[${c.type}]` : ''
 
+// Its models and options, without a message: a session is opened and left. Pocket does this once for each agent, when nothing is known of it yet.
+export async function probe(o) {
+  const r = { models: [], options: null }, no = () => {}
+  try { (await open({ ...o, mode: 'default' }, { models: l => { r.models = l }, options: l => { r.options = l }, commands: no, items: no, delta: no, settle: no, percent: no, ended: no, ask: async () => ({ stopped: true }) })).close() } catch (e) { if (!e.signedOut) throw e; r.signedOut = true }
+  return r
+}
 export async function open(o, on) {
-  let session = null, quiet = true, now = o.mode, options = [], own = null, home = null, list = null, planId = null, stopping = false
+  let session = null, quiet = true, now = o.mode, options = [], plain = null, own = null, home = null, list = null, planId = null, natural = null, planned = false, stopping = false
   const calls = new Map(), W = new Wire({ cmd: o.cmd, args: o.args, cwd: o.cwd, env: o.env, name: o.name, asked, told, ended: e => on.ended(e) })
 
   // ---------- tools ----------
@@ -42,10 +48,21 @@ export async function open(o, on) {
     if (Array.isArray(r?.configOptions)) options = r.configOptions
     if (r?.modes) own = r.modes; if (r?.models) list = r.models
     const M = options.find(x => x.category === 'model' && x.type === 'select'), E = options.find(x => x.category === 'thought_level' && x.type === 'select'), P = options.find(x => x.category === 'mode' && x.type === 'select')
-    const efforts = flat(E).map(x => x.value)
+    const efforts = flat(E).map(x => x.value); plain ??= efforts.find(x => /^(default|auto)$/i.test(x)) || E?.currentValue || null          // what "default" means here
     const all = M ? flat(M).map(x => ({ value: x.value, name: x.name, description: x.description || '', efforts, def: x.value === M.currentValue })) : (list?.availableModels || []).map(x => ({ value: x.modelId, name: x.name || x.modelId, description: x.description || '', efforts, def: x.modelId === list.currentModelId }))
     if (all.length) on.models(all)
-    const m = P ? flat(P).map(x => x.value) : (own?.availableModes || []).map(x => x.id); home ??= P?.currentValue ?? own?.currentModeId ?? null; planId = m.find(x => /(^|[#/_-])plan$/i.test(x)) || null
+    const m = P ? flat(P).map(x => x.value) : (own?.availableModes || []).map(x => x.id); planId = m.find(x => /(^|[#/_-])plan$/i.test(x)) || null
+    natural ??= P?.currentValue ?? own?.currentModeId ?? null; home ??= [o.opts?.mode, o.ask].find(x => x && m.includes(x)) || natural
+    // Everything else the agent lets you choose, for its page. Its modes are there when there is a choice besides planning.
+    const mm = (P ? flat(P) : (own?.availableModes || []).map(x => ({ value: x.id, ...x }))).filter(x => x.value !== planId)
+    on.options?.([...(mm.length > 1 ? [{ key: 'mode', name: 'Mode', choices: mm.map(x => [x.value, x.name || x.value, x.description || '']), value: (o.ask && m.includes(o.ask) ? o.ask : natural) }] : []),
+      ...rest().map(x => ({ key: x.id, name: x.name || x.id, say: x.description || '', value: first[x.id] ??= x.currentValue, ...(x.type === 'select' ? { choices: flat(x).map(y => [y.value, y.name || y.value, y.description || '']) } : {}) }))])
+  }
+  const first = {}, rest = () => options.filter(x => !['model', 'thought_level', 'mode'].includes(x.category) && (x.type === 'select' || x.type === 'boolean'))
+  // What you chose on the agent's page. A new choice goes along with the next message.
+  async function choose(want = {}) {
+    for (const x of rest()) { const v = want[x.id]; if (v === undefined || v === options.find(y => y.id === x.id)?.currentValue) continue; learn(await W.call('session/set_config_option', { sessionId: session, configId: x.id, ...(x.type === 'boolean' ? { type: 'boolean' } : {}), value: v }, 20e3)) }
+    if (want.mode && want.mode !== home) { home = want.mode; if (!planned) await set('mode', home) }
   }
   const set = async (cat, value) => {
     const x = options.find(y => y.category === cat && y.type === 'select')
@@ -54,11 +71,21 @@ export async function open(o, on) {
     if (cat === 'mode' && own) { if (own.currentModeId !== value) { await W.call('session/set_mode', { sessionId: session, modeId: value }, 20e3); own.currentModeId = value } return }
     throw new Error(`${o.name} cannot change this`)
   }
-  let planned = false
   async function mode(m) {
     if (m === 'plan') { if (!planId) throw new Error(`${o.name} has no plan mode. Choose another permission mode.`); await set('mode', planId); planned = true }
-    else if (planned) { await set('mode', home === planId ? 'default' : home); planned = false }
+    else { const at = options.find(x => x.category === 'mode' && x.type === 'select')?.currentValue ?? own?.currentModeId; if (planned || home && at !== home) await set('mode', home === planId ? 'default' : home); planned = false }
     now = m
+  }
+
+  // ---------- what a message uses ----------
+  // An agent tells it call by call, as a total for the whole chat, or at the end of a message. The first of these that is there counts; the cost is always a total.
+  const NONE = { in: 0, out: 0, read: 0 }, plus = (a, b, s = 1) => ({ in: a.in + s * b.in, out: a.out + s * b.out, read: a.read + s * b.read }), sum = n => n.in + n.out + n.read
+  // Some count the tokens from the cache as input, others beside it; the total tells which.
+  const count = u => { const i = u.inputTokens || 0, o = u.outputTokens || 0, r = u.cachedReadTokens || 0, all = u.totalTokens || i + o, inp = all > i + o + (u.thoughtTokens || 0) ? i + r + (u.cachedWriteTokens || 0) : i; return { in: Math.max(0, inp - r), out: Math.max(o, all - inp), read: r } }
+  let use = {}, spent = { cost: 0, all: NONE }
+  function spend(end) {
+    const u = use; use = {}; const n = u.calls || (u.all ? sum(u.all) >= sum(spent.all) ? plus(u.all, spent.all, -1) : u.all : end ? count(end) : NONE), cost = u.cost == null ? null : u.cost >= spent.cost ? u.cost - spent.cost : u.cost
+    spent = { cost: u.cost ?? spent.cost, all: u.all || spent.all }; if (sum(n) || cost) on.used?.({ ...(u.model ? { model: u.model } : {}), ...n, cost }, spent)
   }
 
   // ---------- what the agent says ----------
@@ -72,7 +99,8 @@ export async function open(o, on) {
     if (k === 'agent_message_chunk') on.delta('text', textOf(u.content)); else if (k === 'agent_thought_chunk') on.delta('think', textOf(u.content))
     else if (k === 'tool_call' || k === 'tool_call_update') { on.settle(); call(u) }
     else if (k === 'plan') { on.settle(); on.items([{ k: 'tool', id: `plan-${Date.now()}`, name: 'TodoWrite', input: { todos: (u.entries || []).map(e => ({ content: e.content, status: e.status })) } }]) }
-    else if (k === 'usage_update' && u.size) on.percent(100 * u.used / u.size)
+    else if (k === 'usage_update') { if (u.size) on.percent(100 * u.used / u.size); if (u.cost?.currency === 'USD' && u.cost.amount >= 0) use.cost = u.cost.amount; if (u.cumulativeUsage) use.all = count(u.cumulativeUsage) }
+    else if (k === 'token_usage' && u.usage) { const n = count(u.usage); use.calls = plus(use.calls || NONE, n); use.model = u.model || use.model }
     else if (k === 'compaction_update' && u.status === 'completed') on.items([{ k: 'note', text: 'Earlier messages were summarized' }])
   }
   async function asked(m, p) {
@@ -91,28 +119,30 @@ export async function open(o, on) {
     return pick(r.allow ? r.always && by('allow_always') || by('allow_once') || by('allow_always') : r.stopped ? null : by('reject_once') || by('reject_always'))
   }
 
-  const signIn = e => e.code === -32000 && /auth|api key|sign|log ?in/i.test(e.message) ? new Error(`${o.name} is not signed in: ${e.message}\nOpen a terminal and run: ${o.login || o.cmd}`) : e
+  const signIn = e => e.code === -32000 && /auth|api key|sign|log ?in/i.test(e.message) || /GOOSE_PROVIDER/.test(e.data) ? Object.assign(new Error(`${o.name} is not signed in: ${e.message}\nChoose it in the model panel to sign in, or run in a terminal: ${o.login || o.cmd}`), { signedOut: true }) : e
   try {
     const i = await W.call('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'pocket', title: 'Pocket', version: '1.0.0' } }, 45e3), can = i.agentCapabilities || {}
     const at = { cwd: o.cwd, mcpServers: [] }; let r = null
     if (o.remote && (can.sessionCapabilities?.resume || can.loadSession)) try { session = o.remote; r = await W.call(can.sessionCapabilities?.resume ? 'session/resume' : 'session/load', { ...at, sessionId: o.remote }, 90e3) || {} } catch (e) { if (W.over || signIn(e) !== e) throw e; session = null }
+    if (r && o.spent) spent = o.spent
     if (!r) { session = null; r = await W.call('session/new', at, 90e3); session = r.sessionId; if (o.remote) on.items([{ k: 'note', text: `${o.name} could not open its earlier chat, so it does not know the messages above.` }]) }
     learn(r); quiet = false
+    await choose(o.opts).catch(e => on.items([{ k: 'note', text: `An option stays as it is: ${e.message}` }]))
     if (o.model) await set('model', o.model).catch(e => on.items([{ k: 'note', text: `The model stays as it is: ${e.message}` }]))
     if (o.effort) await set('thought_level', o.effort).catch(() => {})
     await mode(o.mode)
   } catch (e) { W.close(); throw signIn(e) }
   return {
     remote: session,
-    async prompt(text, images) {
-      stopping = false
-      const r = await W.call('session/prompt', { sessionId: session, prompt: [...images.map(i => ({ type: 'image', mimeType: i.type, data: i.data })), ...(text ? [{ type: 'text', text }] : [])] }).catch(e => { throw signIn(e) })
+    async prompt(text, images, s) {
+      stopping = false; if (s?.opts) await choose(s.opts).catch(e => on.items([{ k: 'note', text: `An option stays as it is: ${e.message}` }]))
+      const r = await W.call('session/prompt', { sessionId: session, prompt: [...images.map(i => ({ type: 'image', mimeType: i.type, data: i.data })), ...(text ? [{ type: 'text', text }] : [])] }).catch(e => { spend(); throw signIn(e) }); spend(r?.usage)
       on.settle(); calls.clear()
       return { stopped: r?.stopReason === 'cancelled', error: { refusal: 'The agent refused to answer.', max_tokens: 'The reply reached the model’s limit.', max_turn_requests: 'The agent reached its limit of steps for one message.' }[r?.stopReason] || '' }
     },
     async stop() { stopping = true; W.tell('session/cancel', { sessionId: session }) },
     mode,
-    async tune({ model, effort }) { if (model) await set('model', model); if (effort) await set('thought_level', effort) },
+    async tune({ model, effort }) { if (model) await set('model', model); if (effort !== undefined && (effort || plain)) await set('thought_level', effort || plain) },
     close() { W.close() },
   }
 }

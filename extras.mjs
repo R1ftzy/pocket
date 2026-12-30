@@ -75,9 +75,9 @@ const TRASH = path.join(HOME, '.local/share/Trash')
 async function move(a, b) { try { await fsp.rename(a, b) } catch (e) { if (e.code !== 'EXDEV') throw e; await fsp.cp(a, b, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, errorOnExist: true, force: false }); await fsp.rm(a, { recursive: true }) } }
 const guard = p => { if (p === '/' || p === HOME || HOME.startsWith(p + '/')) throw new Error('This folder cannot be moved or deleted'); return p }
 
-export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, history, openElsewhere, pushList, probe, agents, chatInfo, gate }) {
+export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, history, openElsewhere, pushList, probe, agents, chatInfo, handoff, gate, map }) {
   const need = id => { if (!UUID.test(id)) throw new Error('Open a chat first'); return id }
-  const sharing = new Set()
+  const sharing = new Set(); let plan = []
   const cwdOf = async id => lives.get(id)?.cwd || (await chatInfo(id))?.cwd || HOME
 
   // Use the running chat, or a short-lived Claude Code that reads the chat and saves nothing.
@@ -130,6 +130,13 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
     agents: async () => ({ agents: await agents.look(true), llama: agents.llama(), deepseek: agents.deepseek() }),
     deepseek: async ({ key }) => { await agents.setDeepseek(key); return { agents: agents.view(), deepseek: agents.deepseek() } },
     llama: async ({ url, key }) => { await agents.setLlama(String(url || '').trim(), key); return { agents: agents.view(), llama: agents.llama() } },
+    agentPage: async ({ agent }) => agents.page.read(String(agent)),
+    agentSet: async ({ agent, key, value }) => { await agents.page.set(String(agent), String(key), value) },
+    agentKeys: async ({ agent, values }) => { await agents.page.keys(String(agent), Object(values)) },
+    agentLogin: async ({ agent, key }) => agents.page.login(String(agent), key),
+    agentWait: async () => { await agents.page.wait() },
+    agentLogout: async ({ agent }) => { await agents.page.logout(String(agent)) },
+    provider: async a => agents.page.provider(a),
     gate: async () => gate().info(),
     pair: async () => gate().offer(),
     unpair: async ({ device }) => gate().drop(String(device)),
@@ -191,21 +198,22 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
     async terms() { return [...terms.values()].map(t => t.info()) },
     async termOpen({ cwd, chat, mcp, agent, what, cols, rows }) {
       const sh = process.env.SHELL || '/bin/bash', bin = COMMON.pathToClaudeCodeExecutable, then = c => [sh, '-lc', `${c}; exec "$0" -l`, sh]
-      let dir = chat ? await cwdOf(need(chat)) : checkDir(cwd), cmd = [sh, '-l'], title = path.basename(dir) || '/'
+      let type = '', dir = chat ? await cwdOf(need(chat)) : checkDir(cwd), cmd = [sh, '-l'], title = path.basename(dir) || '/'
       if (chat) {
         const have = [...terms.values()].find(t => t.chat === chat && t.busy); if (have) return have.info()
         const l = lives.get(chat); if (l?.needed) throw new Error('Claude is working in this chat. Wait, or stop it first'); l?.close()
         cmd = then(`'${bin}' --resume ${chat}`); title = 'Claude'
       } else if (mcp) { if (/[\0\n]/.test(mcp)) throw new Error('Bad name'); cmd = then(`'${bin}' mcp login --no-browser '${String(mcp).replaceAll("'", "'\\''")}'`); title = 'Sign in' }
-      else if (agent) { cmd = then(await agents.command(String(agent), what)); title = what === 'install' ? 'Install' : 'Sign in' }
-      return new Term({ cwd: dir, title, cmd, env: cleanEnv(), cols: Math.min(500, cols | 0) || 80, rows: Math.min(200, rows | 0) || 24, chat }).info()
+      else if (agent) { type = await agents.command(String(agent), what); title = agents.label(String(agent), what) }
+      return new Term({ cwd: dir, title, cmd, env: cleanEnv(), cols: Math.min(500, cols | 0) || 80, rows: Math.min(200, rows | 0) || 24, chat, type }).info()
     },
     async termClose({ id }) { terms.get(id)?.close() },
 
     // ---------- stats ----------
+    map,
     async stats() {
-      const u = await readUsage(CONFIG, path.join(STATE, 'usage.json')), top = Object.entries(u.chats).sort((a, b) => b[1].cost - a[1].cost), pick = new Set([...top.slice(0, 60), ...top.filter(([, c]) => c.today || c.hour)].map(x => x[0]))
-      return { ...u, chats: Object.fromEntries(top.filter(([k]) => pick.has(k))) }
+      const u = await readUsage(CONFIG, path.join(STATE, 'usage.json'), STATE), top = Object.entries(u.chats).sort((a, b) => b[1].cost - a[1].cost), pick = new Set([...top.slice(0, 60), ...[...top].sort((a, b) => b[1].tokens - a[1].tokens).filter(([, c]) => c.agent !== 'claude').slice(0, 60), ...top.filter(([, c]) => c.ttoday || c.thour)].map(x => x[0]))
+      return { ...u, names: agents.names(), chats: Object.fromEntries(top.filter(([k]) => pick.has(k))) }
     },
     async machine() { return machine(CONFIG) },
     async git() { return repos(async () => [...new Set((await listSessions({ limit: 150 })).map(s => s.cwd).filter(c => c && c !== HOME && !c.startsWith('/tmp/')))]) },
@@ -259,10 +267,15 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
     async usage(a) {
       return withQuery(a, async (q, live) => {
         const [u, acc, init] = await Promise.all([q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }), q.accountInfo(), q.initializationResult()])
-        const r = u.rate_limits || {}, names = { five_hour: 'Current 5 hours', seven_day: 'This week, all models', seven_day_opus: 'This week, Opus', seven_day_sonnet: 'This week, Sonnet' }
-        return { limits: Object.entries(names).filter(([k]) => r[k]?.utilization != null).map(([k, name]) => ({ name, percent: r[k].utilization, resets: r[k].resets_at })),
+        const r = u.rate_limits || {}, names = { five_hour: ['h5', '5 hours'], seven_day: ['week', 'Weekly'], seven_day_opus: ['week', 'Weekly, Opus', 'Opus'], seven_day_sonnet: ['week', 'Weekly, Sonnet', 'Sonnet'] }
+        return { limits: Object.entries(names).filter(([k]) => r[k]?.utilization != null).map(([k, [kind, name, of]]) => ({ kind, name, ...(of ? { of } : {}), percent: r[k].utilization, resets: r[k].resets_at })),
           plan: u.subscription_type, email: acc.email, version: init.claude_code_version, cost: live ? u.session.total_cost_usd : null, lines: live ? [u.session.total_lines_added, u.session.total_lines_removed] : null }
       })
+    },
+    // How full the plan of each agent is. An agent that does not tell it, or has no plan, is left out. When one cannot be read, its last answer stands.
+    async limits({ cwd }) {
+      const [mine, rest] = await Promise.all([this.usage({ cwd }).then(u => u.limits, () => null), agents.limits()]); plan = mine || plan
+      return { limits: [...plan.map(l => ({ agent: 'claude', ...l })), ...rest] }
     },
     async mcp(a) {
       return withQuery(a, async q => {
@@ -377,7 +390,7 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
       if (openElsewhere().has(need(id))) throw new Error('This chat is open in another program. Close it there first.')
       const l = lives.get(id); if (l?.busy) throw new Error('Claude is still working in this chat. Stop it first.')
       if (saved.share[id]) { try { await drop(saved.share[id].slug) } catch (e) { throw new Error('Its shared page could not be removed, so the chat was kept. ' + e.message) } delete saved.share[id]; save() }
-      l?.close(); agents.has(id) ? await agents.remove(id) : await deleteSession(id); delete saved.unread[id]; delete saved.marks[id]; delete saved.project[id]; save(); pushList()
+      l?.close(); agents.has(id) ? await agents.remove(id) : await deleteSession(id); handoff.remove(id); delete saved.unread[id]; delete saved.marks[id]; delete saved.project[id]; save(); pushList()
     },
     async marks({ id, add, del }) {
       const m = saved.marks[need(id)] || []

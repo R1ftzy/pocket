@@ -6,7 +6,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import WebSocket from 'ws'
-const HERE = path.dirname(import.meta.dirname), FAKES = path.join(import.meta.dirname, 'fakes')
+export const HERE = path.dirname(import.meta.dirname), FAKES = path.join(import.meta.dirname, 'fakes')
 const free = () => new Promise(ok => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)) }) })
 export const wait = async (f, ms = 8000) => { const t = Date.now(); for (;;) { const v = await f(); if (v) return v; if (Date.now() - t > ms) throw new Error('Waited too long for: ' + f); await new Promise(r => setTimeout(r, 25)) } }
 
