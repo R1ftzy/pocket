@@ -1831,8 +1831,12 @@ const vv = window.visualViewport
 // Where the browser allows it, the keyboard slides over the page and the page keeps its size. Only the message bar rides up on top of it, and the
 // chat moves along when it is at its end. Nothing is laid out again while the keyboard moves.
 const VK = matchMedia('(pointer:coarse)').matches ? navigator.virtualKeyboard : null, RIDE = { duration: 360, easing: GLIDE }, spacer = el('div', { id: 'lift' }); let kbH = 0
+// Now and then the browser makes the page smaller for the keyboard as well. The bar is then above it already and must not go up a second time.
+// That stays so until this keyboard is gone, because the two reports come in any order.
+let told = 0, shrunk = false
 function keyboard(h, ride = RIDE) {
-  h = Math.max(0, Math.round(h)); if (h === kbH || leaving && h) return; kbH = h
+  told = Math.max(0, Math.round(h)); if (!told) shrunk = false; else if (vv && open0 - vv.height > 140) shrunk = true
+  h = shrunk ? 0 : told; if (h === kbH || leaving && h) return; kbH = h
   const z = document.documentElement.currentCSSZoom || 1, s = $('scroll'), f = document.querySelector('footer'), k = h / z, pad = M.full() && $('tabs').offsetHeight ? $('tabs').offsetHeight + 4 : parseFloat(getComputedStyle(f).paddingBottom) || 0, up = h ? Math.max(0, k - pad + 8) : 0
   document.body.classList.toggle('vk', h > 0); for (const n of [f, $('shade'), $('down')]) n.style.transform = up ? `translate3d(0,${-up}px,0)` : ''
   for (const n of ['dock', 'sheet', 'set', 'cards']) $(n).style.setProperty('--kb', k + 'px'); $('termv').style.bottom = h ? k + 8 + 'px' : ''
@@ -1859,8 +1863,10 @@ const high = h => { vh = h; document.body.classList.remove('kb'); document.docum
 const fit = () => {
   fitAf = 0; if (vv.scale > 1.01) return; const h = Math.round(vv.height), d = h - vh; if (leaving) return
   if (vh && d && panel === 'bar' && !waiting && Math.abs(d) < 140 && !still()) $('box').animate([{ translate: `0 ${-d / ($('box').currentCSSZoom || 1)}px` }, { translate: '0 0' }], { ...FLOW, fill: 'none', composite: 'add' })
-  tall = Math.max(tall, h); document.body.classList.toggle('kb', !VK && matchMedia('(pointer:coarse)').matches && h < tall - 140 && /TEXTAREA|INPUT|IFRAME/.test(document.activeElement?.tagName)); if (!open0 || !kbH && !/TEXTAREA|INPUT|IFRAME/.test(document.activeElement?.tagName)) open0 = h
-  if (h === vh) return; vh = h; document.documentElement.style.setProperty('--vh', h + 'px'); scrollTo(0, 0); if (stick) bottom(); if (!document.body.classList.contains('kb')) waiting?.()
+  tall = Math.max(tall, h); document.body.classList.toggle('kb', matchMedia('(pointer:coarse)').matches && h < tall - 140 && /TEXTAREA|INPUT|IFRAME/.test(document.activeElement?.tagName)); if (!open0 || !told && !/TEXTAREA|INPUT|IFRAME/.test(document.activeElement?.tagName)) open0 = h
+  if (h === vh) return; vh = h; document.documentElement.style.setProperty('--vh', h + 'px'); scrollTo(0, 0)
+  if (told && kbH && !shrunk && open0 - h > 140) { const f = document.querySelector('footer'); f.classList.add('snap'); keyboard(told); f.getBoundingClientRect(); f.classList.remove('snap') }
+  if (stick) bottom(); if (!document.body.classList.contains('kb')) waiting?.()
 }
 if (vv) { vv.addEventListener('resize', () => { fitAf ||= requestAnimationFrame(fit) }); fit() }
 
