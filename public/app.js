@@ -96,7 +96,7 @@ function agentRow() {
 // The chosen agent flies between its place in the title and the middle of the wheel. It is a copy over the panel; the real ones wait for it.
 function spot() {
   const d = $('dock'), pill = d.querySelector('.agrow [aria-pressed=true]'), row = d.querySelector('.prov .wheel [aria-selected=true]:not([aria-hidden])') || d.querySelector('.prov .wheel [aria-selected=true]'), n = pill || row; if (!n) return null
-  const box = n.getBoundingClientRect(), at = x => x.getBoundingClientRect(); return { box, face: at(n.querySelector('.face,.clawd')), name: at(n.querySelector('b')), k: n.k, r: pill ? 22 : 16, hide: pill || d.querySelector('.prov .wbox') }
+  const box = n.getBoundingClientRect(), at = x => x.getBoundingClientRect(); return { box, face: at(n.querySelector('.face,.clawd')), name: at(n.querySelector('b')), k: n.k, r: pill ? 22 : 16, hide: pill || d.querySelector('.prov .wbox'), wheel: pill ? null : d.querySelector('.prov .wheel'), bg: pill ? getComputedStyle(pill).backgroundColor : getComputedStyle(d.querySelector('.prov .wbox'), '::before').backgroundColor }
 }
 function turnInto(f) {
   const a = still() ? null : spot(); swap = !!a; f(); swap = false; if (!a) return
@@ -105,7 +105,9 @@ function turnInto(f) {
     const d = $('dock'), z = d.currentCSSZoom || 1, q = d.getBoundingClientRect(), W = Math.max(a.box.width, b.box.width), H = Math.max(a.box.height, b.box.height), mark = face(a.k), name = el('b', { textContent: a.k === 'claude' ? 'Claude' : agentName(a.k) }), fly = el('div', { className: 'agfly' }, mark, name)
     Object.assign(fly.style, { width: W / z + 'px', height: H / z + 'px' }); d.append(fly); b.hide.classList.add('wait')
     const put = s => `translate(${(s.box.left - q.left) / z}px,${(s.box.top + s.box.height / 2 - q.top - H / 2) / z}px)`, cut = s => `inset(${(H - s.box.height) / 2 / z}px ${(W - s.box.width) / z}px ${(H - s.box.height) / 2 / z}px 0px round ${s.r}px)`, inner = (s, x) => `translate(${(x.left - s.box.left) / z}px,${(H / 2 + x.top - s.box.top - s.box.height / 2) / z}px)`
-    fly.animate([{ transform: put(a), clipPath: cut(a) }, { transform: put(b), clipPath: cut(b) }], FLOW).onfinish = () => { fly.remove(); b.hide.classList.remove('wait') }
+    // The other rows travel with it, so nothing ever passes over them.
+    b.wheel?.animate([{ transform: `translateY(${(a.box.top + a.box.height / 2 - b.box.top - b.box.height / 2) / z}px)` }, { transform: 'none' }], { ...FLOW, fill: 'none' })
+    fly.animate([{ transform: put(a), clipPath: cut(a), backgroundColor: a.bg }, { transform: put(b), clipPath: cut(b), backgroundColor: b.bg }], FLOW).onfinish = () => { fly.remove(); b.hide.classList.remove('wait') }
     mark.animate([{ transform: inner(a, a.face) }, { transform: inner(b, b.face) }], FLOW); name.animate([{ transform: inner(a, a.name) }, { transform: inner(b, b.name) }], FLOW)
   })
 }
