@@ -3,7 +3,7 @@ import DOMPurify from './purify.js'
 import hljs from './hljs.js'
 import more from './more.js'
 import agentPages from './agents.js'
-import { pet } from './pets.js'
+import { pet, dotPet } from './pets.js'
 
 // The live reply and the working line move into the last turn, so they keep working when they are off the page for a moment.
 let M = null
@@ -419,6 +419,7 @@ function clawd(pose, k = 'claude') {
   const g = (cls, ...rs) => { const n = document.createElementNS(N, 'g'); n.setAttribute('class', cls); for (const [x, y, w, h, c] of rs) { const r = document.createElementNS(N, 'rect'); for (const [k, v] of Object.entries({ x, y, width: w, height: h, ...(c ? { fill: c } : {}) })) r.setAttribute(k, v); n.append(r) } return n }
   const box = (cls, ...kids) => { const n = g(cls); n.append(...kids); return n }
   s.setAttribute('viewBox', '0 -2 18 14'); s.setAttribute('class', 'clawd ' + pose); s.setAttribute('aria-hidden', 'true'); s.style.setProperty('--t', `-${Date.now() % 60000}ms`)
+  if (k === 'codex') { s.dataset.id = k; return dotPet(s) }
   if (k !== 'claude') { const p = pet(k); s.dataset.id = k; s.append(g('legs', ...p.legs), box('body', g('skin', ...p.skin), g('eyes', ...p.eyes), g('arm l', ...p.l), g('arm r', ...p.r)), g('lap', [5, 6, 8, 5], [3, 11, 12, 1]), g('logo', [8, 8, 2, 1])); return s }
   s.append(g('legs', [4, 7, 1, 4], [6, 7, 1, 4], [11, 7, 1, 4], [13, 7, 1, 4]),
     box('body', g('skin', [3, 0, 12, 8]), g('eyes', [5, 2, 1, 2], [12, 2, 1, 2]), g('arm l', [1, 4, 3, 2]), g('arm r', [14, 4, 3, 2])),

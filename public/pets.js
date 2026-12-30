@@ -1,9 +1,8 @@
 // The mascots of the other agents: small animals and friends on the same pixel grid as Clawd, 18 wide and 13 high.
 // These are our own drawings, not the marks of the companies. Letters are colours (see `ink`); x: eyes, l: legs, < and >: arms.
+// Codex is the exception: a cluster of dots, at the end of this file.
 const legs = ['....ll......ll....', '....ll......ll....', '....ll......ll....']
 const PETS = {
-  // a small computer
-  codex: { ink: { a: '#55b89a', b: '#17302a', d: '#f2b84b', l: '#3d8d75', '<': '#3d8d75', x: '#b9ffe6' }, art: ['........dd........', '........aa........', '...aaaaaaaaaaaa...', '...abbbbbbbbbba...', '...abbxbbbbxbba...', '...abbxbbbbxbba...', '.<<abbbbbbbbbba>>.', '.<<aaaaaaaaaaaa>>.', '...aaaaaaaaaaaa...', '....aaaaaaaaaa....', ...legs] },
   // a star, and its small twin
   gemini: { ink: { a: '#a48df5', c: '#cf9cf0', b: '#7ba4f7', p: '#f3a6d4', e: '#3b2a6b', '>': '#f7d26c' }, art: ['........cc......>.', '.......cccc....>>>', '.......cccc.....>.', '......aaaaaa......', '.aaaaaaaaaaaaaaaa.', '..aaaaxaaaaxaaaa..', '...aaaxaaaaxaaa...', '....aapaeeapaa....', '....bbbbbbbbbb....', '....bbbbbbbbbb....', '...bbbbb..bbbbb...', '...bbb......bbb...', '...b..........b...'] },
   // a llama with a blanket on its back
@@ -34,4 +33,48 @@ export function pet(k) {
   // Behind the eyes is skin, so there is no hole when they blink.
   for (const [x, y] of out.eyes) out.skin.push([x, y, 1, 1, ink[art[y + 2][x - 1]]])
   cache.set(k, out); return out
+}
+
+// ---------- Codex: twenty dots that keep forming other shapes and changing colour ----------
+const MANY = 20, SHAPES = (() => {
+  const all = f => Array.from({ length: MANY }, (_, i) => f(i, i / MANY * 2 * Math.PI)), line = (n, ...p) => Array.from({ length: n }, (_, i) => { const t = i / (n - 1) * (p.length - 1), k = Math.min(p.length - 2, Math.floor(t)), q = t - k; return [p[k][0] + (p[k + 1][0] - p[k][0]) * q, p[k][1] + (p[k + 1][1] - p[k][1]) * q, .95] })
+  // Dots at equal steps along a curve, which `f` gives for 0 to 1. A closed one does not come back onto its first dot.
+  const along = (f, open, size) => { const p = Array.from({ length: 401 }, (_, i) => f(i / 400)), d = [0]; for (let i = 1; i < 401; i++) d.push(d[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1])); return all(i => [...p[Math.max(0, d.findIndex(x => x >= d[400] * i / (MANY - (open ? 1 : 0)) - 1e-9))], size]) }, T = 2 * Math.PI
+  const star = i => { const r = i % 2 ? 2.7 : 6.3, a = i * Math.PI / 5 - Math.PI / 2; return [r * Math.cos(a), r * Math.sin(a) + .4] }
+  const l = [
+    all(i => { const r = 5.6 * Math.sqrt((i + .5) / MANY), a = i * 2.39996; return [r * Math.cos(a), r * Math.sin(a), 1.3 - r * .06] }), // a ball
+    all((_, a) => [5.5 * Math.cos(a), 5.5 * Math.sin(a), .95]), // a ring
+    all(i => { const p = star(i >> 1), q = star((i >> 1) + 1); return i % 2 ? [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, .85] : [...p, 1.05] }), // a star
+    along(t => [7.6 * Math.cos(t * T), 7.4 * Math.sin(t * T) * Math.cos(t * T)], false, 1), // an eight on its side
+    [...line(12, [-7, -4.6], [-1.6, 0], [-7, 4.6]), ...line(8, [1, 4.6], [7, 4.6])], // the prompt of a terminal
+    along(t => [(t - .5) * 15, 3.6 * Math.sin(t * 2 * T)], true, 1), // a wave
+    along(t => { const a = t * T; return [6.2 * Math.sin(a) ** 3, -(4.9 * Math.cos(a) - 1.9 * Math.cos(2 * a) - .75 * Math.cos(3 * a) - .38 * Math.cos(4 * a)) - .6] }, false, 1), // a heart
+  ]
+  // Each dot goes to a near place in the next shape: swap two of them for as long as that makes the ways shorter.
+  const way = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2
+  for (let n = 1; n < l.length; n++) for (let again = true; again;) { again = false; const p = l[n - 1], q = l[n]; for (let i = 0; i < MANY; i++) for (let j = 0; j < i; j++) if (way(p[i], q[j]) + way(p[j], q[i]) < way(p[i], q[i]) + way(p[j], q[j]) - 1e-6) { [q[i], q[j]] = [q[j], q[i]]; again = true } }
+  return l
+})()
+const HUES = [[31, 184, 140], [44, 164, 232], [124, 124, 246], [214, 104, 226], [246, 104, 134], [240, 148, 52]], EACH = 1700
+// The place, size and colour of every dot at time t. A dot sets off a little after the one before it, and rests shortly in each shape.
+const dotsAt = t => {
+  const n = Math.floor(t / EACH), f = t / EACH - n, A = SHAPES[n % SHAPES.length], B = SHAPES[(n + 1) % SHAPES.length], turn = Math.sin(t / 1300) * .12, c = Math.cos(turn), s = Math.sin(turn)
+  return A.map((a, i) => {
+    const b = B[i], q = Math.max(0, Math.min(1, (f - .28 - i / MANY * .14) / .58)), e = q * q * q * (q * (q * 6 - 15) + 10), m = k => a[k] + (b[k] - a[k]) * e, x = m(0), y = m(1), r = m(2) * (1 + .1 * Math.sin(t / 420 + i * 1.9))
+    const h = (t / 1900 + (x + y) / 13 + HUES.length) % HUES.length, k = Math.floor(h), z = HUES[(k + 1) % HUES.length]
+    return [(9 + x * c - y * s).toFixed(2), (5 + x * s + y * c).toFixed(2), r.toFixed(2), `rgb(${HUES[k].map((v, j) => Math.round(v + (z[j] - v) * (h - k)))})`]
+  })
+}
+// One clock for all of them, so two on the page always look the same. It stops when none is left, and rests with the battery saver on.
+const live = new Set(); let tick = 0, odd = 0
+const drawDots = (s, t) => { const p = dotsAt(t); for (let i = 0; i < MANY; i++) { const c = s.children[i], d = p[i]; c.setAttribute('cx', d[0]); c.setAttribute('cy', d[1]); c.setAttribute('r', d[2]); c.setAttribute('fill', d[3]) } }
+const beat = () => {
+  tick = 0; for (const s of live) if (!s.isConnected) live.delete(s)
+  if (!live.size) return
+  if (odd ^= 1) { const rest = window.still?.() || document.documentElement.classList.contains('saver'); if (!rest) for (const s of live) drawDots(s, Date.now() % 1e8 * (s.classList.contains('type') ? 1.7 : 1)) }
+  tick = requestAnimationFrame(beat)
+}
+export function dotPet(s) {
+  for (let i = 0; i < MANY; i++) s.append(document.createElementNS('http://www.w3.org/2000/svg', 'circle'))
+  s.classList.add('dotty'); drawDots(s, window.still?.() ? 0 : Date.now() % 1e8 * (s.classList.contains('type') ? 1.7 : 1)); live.add(s); tick ||= requestAnimationFrame(beat); return s
 }

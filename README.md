@@ -179,7 +179,7 @@ Pocket's own data (notification keys, unread marks, bookmarks, uploads, cached f
 | `projects.mjs` | Finds the project of each chat |
 | `git.mjs` | Reads the state of your repositories. It changes nothing |
 | `share.mjs`, `public/share.js` | The shared page of a chat |
-| `public/pets.js` | The pixel mascots of the other agents |
+| `public/pets.js` | The pixel mascots of the other agents, and the moving dots of Codex |
 | `agents/` | Agents other than Claude Code: `codex.mjs`, `acp.mjs`, `llama.mjs`, `deepseek.mjs`, and their chats in `index.mjs` |
 | `gate.mjs`, `public/pair.*` | The port for paired devices, pairing and the tunnel |
 | `cli.mjs` | The `pocket` command |
