@@ -419,7 +419,7 @@ function clawd(pose, k = 'claude') {
   const g = (cls, ...rs) => { const n = document.createElementNS(N, 'g'); n.setAttribute('class', cls); for (const [x, y, w, h, c] of rs) { const r = document.createElementNS(N, 'rect'); for (const [k, v] of Object.entries({ x, y, width: w, height: h, ...(c ? { fill: c } : {}) })) r.setAttribute(k, v); n.append(r) } return n }
   const box = (cls, ...kids) => { const n = g(cls); n.append(...kids); return n }
   s.setAttribute('viewBox', '0 -2 18 14'); s.setAttribute('class', 'clawd ' + pose); s.setAttribute('aria-hidden', 'true'); s.style.setProperty('--t', `-${Date.now() % 60000}ms`)
-  if (k === 'codex') { s.dataset.id = k; return dotPet(s) }
+  if (k === 'codex') { s.dataset.id = k; return dotPet(s, g('lap', [5, 6, 8, 5], [3, 11, 12, 1]), g('logo', [8, 8, 2, 1]), g('arm l', [3, 6, 2, 2]), g('arm r', [13, 6, 2, 2])) }
   if (k !== 'claude') { const p = pet(k); s.dataset.id = k; s.append(g('legs', ...p.legs), box('body', g('skin', ...p.skin), g('eyes', ...p.eyes), g('arm l', ...p.l), g('arm r', ...p.r)), g('lap', [5, 6, 8, 5], [3, 11, 12, 1]), g('logo', [8, 8, 2, 1])); return s }
   s.append(g('legs', [4, 7, 1, 4], [6, 7, 1, 4], [11, 7, 1, 4], [13, 7, 1, 4]),
     box('body', g('skin', [3, 0, 12, 8]), g('eyes', [5, 2, 1, 2], [12, 2, 1, 2]), g('arm l', [1, 4, 3, 2]), g('arm r', [14, 4, 3, 2])),
@@ -658,10 +658,14 @@ const over = tall => { const b = $('box'), bare = panel === 'bar' || closingBar 
 let closingBar = false
 // Everything that moves the bar at the same moment is one movement: the panel, the tab bar that makes room, and the keyboard that leaves (`lead`).
 let lead = null, wasAt = null
+// What is still to be done when a movement ends (a closing panel is put away then). Another movement that comes in between does it first,
+// or the panel would stay in the bar, unseen but at its full height.
+let ending = null
 function flow(change, end, shut) {
-  const b = $('box'), f = b.parentElement, low = () => b.getBoundingClientRect().bottom, y0 = wasAt ?? low(), go = lead; lead = wasAt = null; f.classList.add('snap'); const cut = flowing && parseFloat(getComputedStyle(b).clipPath.slice(6)) || 0, h0 = b.offsetHeight - cut, was = parts(b); flowing?.cancel(); flowing = null; b.classList.remove('flow'); b.style.height = ''
+  const b = $('box'), f = b.parentElement, low = () => b.getBoundingClientRect().bottom, y0 = wasAt ?? low(), go = lead; lead = wasAt = null; f.classList.add('snap'); const cut = flowing && parseFloat(getComputedStyle(b).clipPath.slice(6)) || 0, h0 = b.offsetHeight - cut, was = parts(b), left = ending; ending = null; flowing?.cancel(); flowing = null; b.classList.remove('flow'); b.style.height = ''
+  if (panel === 'bar') closingBar = false; else left?.()
   go?.(); change(); over(); const full = b.offsetHeight, h1 = shut ? shut() : full; if (!shut) glide(b, was)
-  const fin = () => { flowing?.cancel(); flowing = null; b.classList.remove('flow'); b.style.height = ''; end?.(); over(); foot() }
+  ending = end; const fin = () => { flowing?.cancel(); ending = flowing = null; b.classList.remove('flow'); b.style.height = ''; end?.(); over(); foot() }
   const dy = (y0 - low()) / (b.currentCSSZoom || 1); f.classList.remove('snap')
   if (still() || Math.abs(h0 - h1) < 1 && Math.abs(dy) < 1) return fin()
   const top = Math.max(h0, h1, full), r = getComputedStyle(b).borderTopLeftRadius, edge = h => `inset(${top - h}px 0px 0px round ${r})`
