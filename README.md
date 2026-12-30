@@ -29,7 +29,7 @@ files and chat history.
 - **A terminal** that keeps running when you close the page. Typing shows at once, even when the server is slow or far away.
   Open several and swipe between them.
 - **Stats:** what your chats would cost at API prices, or their tokens, per day, agent, chat and model; how full the plans of Claude and Codex are; and what the machine is doing.
-- **Agents map:** on a wide screen, a live picture of every chat at work, its subagents and theirs, and what each one is doing. Click one to open it.
+- **Agents map:** on a wide screen, a live picture of every chat at work, its subagents and theirs, and what each one is doing, with your other chats below them by project. Off at first: switch it on in Settings, Layout.
 - **Git:** in Stats, the repositories you work in: branch, last commit, changed files, and what is left to push or pull.
 - **Speak your message:** the microphone turns speech into text in the message bar. The browser does this, and it may send
   the sound to its maker, such as Google or Apple. Browsers without it, such as Firefox, show no microphone.
