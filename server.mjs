@@ -46,6 +46,7 @@ const FILES = {
   '/katex.js': [nm('katex/dist/katex.mjs'), 'text/javascript; charset=utf-8'],
   '/hljs.js': [nm('@highlightjs/cdn-assets/es/highlight.min.js'), 'text/javascript; charset=utf-8'],
   '/agents.js': [path.join(HERE, 'public/agents.js'), 'text/javascript; charset=utf-8'],
+  '/pets.js': [path.join(HERE, 'public/pets.js'), 'text/javascript; charset=utf-8'],
   '/sw.js': [path.join(HERE, 'public/sw.js'), 'text/javascript; charset=utf-8'],
   '/manifest.json': [path.join(HERE, 'public/manifest.json'), 'application/manifest+json'],
   '/badge.png': [path.join(HERE, 'public/badge.png'), 'image/png'],
@@ -61,7 +62,7 @@ const CSP = `default-src 'none'; script-src 'self' 'sha256-${createHash('sha256'
 const TERM_CSP = CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")
 // Each release gets its own script addresses, so an old cached script can never run with a new page.
 // Worked out again whenever one of the files changes, so an update of the page needs no restart.
-const PARTS = ['index.html', 'app.js', 'more.js', 'share.js', 'agents.js', 'app.css', 'theme.js', 'term.html', 'term.js'].map(f => path.join(HERE, 'public', f)); let verAt = '', ver = ''
+const PARTS = ['index.html', 'app.js', 'more.js', 'share.js', 'agents.js', 'pets.js', 'app.css', 'theme.js', 'term.html', 'term.js'].map(f => path.join(HERE, 'public', f)); let verAt = '', ver = ''
 const version = () => { try { const at = PARTS.map(f => fs.statSync(f).mtimeMs).join(); if (at !== verAt) { ver = PARTS.reduce((h, f) => h.update(fs.readFileSync(f)), createHash('sha256').update(fs.readFileSync(import.meta.filename))).digest('hex').slice(0, 12); verAt = at } } catch {} return ver }
 // Text goes out packed, once per version of a file. A browser that still has that version gets a short "unchanged".
 const packed = new Map()

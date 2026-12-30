@@ -3,6 +3,7 @@ import DOMPurify from './purify.js'
 import hljs from './hljs.js'
 import more from './more.js'
 import agentPages from './agents.js'
+import { pet } from './pets.js'
 
 // The live reply and the working line move into the last turn, so they keep working when they are off the page for a moment.
 let M = null
@@ -61,12 +62,8 @@ const mods = () => { const a = A(); return a ? [{ value: 'default', name: 'Defau
 const keepPick = () => store.set('pick.' + agent, { mode: mode === 'bypassPermissions' ? 'default' : mode, model, effort })
 // The agent for new chats: the one you chose, if it is still here.
 const newAgent = () => { const k = store.get('agent', 'claude'); return k !== 'claude' && agents.some(a => a.id === k) ? k : !hasClaude && agents.length ? agents[0].id : 'claude' }
-// Each agent has a shape and a sign of its own. For Claude it is Clawd. Agents without a drawing get their first letter.
-const FACE = { codex: ['cookie6', 'M7.5 8l4 4-4 4M13.5 16h4'], gemini: ['clover8', 'M12 4.5c.6 4.6 2.9 6.9 7.5 7.5-4.6.6-6.9 2.9-7.5 7.5-.6-4.6-2.9-6.9-7.5-7.5 4.6-.6 6.9-2.9 7.5-7.5z', 1], cursor: ['pent', 'M8 6l9.5 6.2-4.3 1-2 4z', 1], opencode: ['gem', 'M9.5 7.5H7v9h2.5M14.5 7.5H17v9h-2.5'], qwen: ['cookie9'], copilot: ['oval'], goose: ['cookie12'], llama: ['cookie12', 'M7.5 19v-7.5c0-1 .5-2 1.300-2.600V4.500l2.200 3h2l2.200-3v4.400c.8.6 1.300 1.600 1.300 2.600V19M10.300 12.200v.1M13.700 12.200v.1M10.800 15.300h2.400'], deepseek: ['sunny', 'M4.500 11c0 4.300 3 7 7 7 3.800 0 6.300-2.500 6.600-6.200 1-.2 1.800-1.100 1.900-2.600-1 .5-1.900.4-2.500-.2-.7-.7-1.500-1-2.300-.9.4 1.200.200 2.200-.6 3-2.300-2.600-6-4-10.100-.1zM9 12.800v.1'] }
-function face(k, pose = 'still') {
-  if (k === 'claude') return clawd(pose)
-  const [s, d, solid] = FACE[k] || ['cookie9'], n = shape(s, d ? icon(d) : agentName(k)[0].toUpperCase(), 'face ' + pose); if (solid) n.classList.add('solid'); n.dataset.id = k; n.setAttribute('aria-hidden', 'true'); return n
-}
+// Each agent has a mascot of its own (pets.js). For Claude it is Clawd.
+const face = (k, pose = 'still') => clawd(pose, k)
 // The three agents you used last have a place in the model panel. A new one takes the place of the one you did not use for longest;
 // the others stay where they are.
 const everyone = () => [...(hasClaude ? [{ id: 'claude', name: 'Claude' }] : []), ...agents]
@@ -96,7 +93,7 @@ function agentRow() {
 // The chosen agent flies between its place in the title and the middle of the wheel. It is a copy over the panel; the real ones wait for it.
 function spot() {
   const d = $('dock'), pill = d.querySelector('.agrow [aria-pressed=true]'), row = d.querySelector('.prov .wheel [aria-selected=true]:not([aria-hidden])') || d.querySelector('.prov .wheel [aria-selected=true]'), n = pill || row; if (!n) return null
-  const cut = !pill && d.querySelector('.wcut'), at = x => x.getBoundingClientRect(); return { box: at(cut ? cut.firstChild : n), face: at(n.querySelector('.face,.clawd')), name: at(n.querySelector('b')), k: n.k, r: pill ? '22px 22px 22px 22px' : '27px 9px 9px 27px', hide: pill || d.querySelector('.prov .wbox'), along: pill ? [] : [d.querySelector('.prov .wheel'), cut], bg: getComputedStyle(pill || cut.firstChild).backgroundColor }
+  const cut = !pill && d.querySelector('.wcut'), at = x => x.getBoundingClientRect(); return { box: at(cut ? cut.firstChild : n), face: at(n.querySelector('.clawd')), name: at(n.querySelector('b')), k: n.k, r: pill ? '22px 22px 22px 22px' : '27px 9px 9px 27px', hide: pill || d.querySelector('.prov .wbox'), along: pill ? [] : [d.querySelector('.prov .wheel'), cut], bg: getComputedStyle(pill || cut.firstChild).backgroundColor }
 }
 function turnInto(f) {
   const a = still() ? null : spot(); swap = !!a; f(); swap = false; if (!a) return
@@ -133,7 +130,7 @@ function linkSheet(a) {
     try { if (local) { await req('llama', { url: f.value.trim() || f.placeholder, key: '' }); await req('probe', { agent: a.id }) } else { if (!f.value.trim()) throw new Error('Paste your key first'); await req('deepseek', { key: f.value }) } } catch (e) { go.disabled = false; err.textContent = e.message; return }
     if (f.isConnected) { f.blur(); useAgent(a.id) }
   }); f.onkeydown = e => { if (e.key === 'Enter') end.go.click() }
-  sheet(a.name, face(a.id, 'big'), el('p', { textContent: local ? 'Start llama-server with a model on this machine, or give the address of another one.' : 'Paste a key from platform.deepseek.com. It is kept on this machine only. Your messages, and the files DeepSeek reads for you, go to DeepSeek’s servers.' }), f, err, end)
+  sheet(a.name, face(a.id, 'stand'), el('p', { textContent: local ? 'Start llama-server with a model on this machine, or give the address of another one.' : 'Paste a key from platform.deepseek.com. It is kept on this machine only. Your messages, and the files DeepSeek reads for you, go to DeepSeek’s servers.' }), f, err, end)
 }
 // A chat stays with its agent, so another agent means a new chat in the same folder. What you typed stays.
 function useAgent(k) {
@@ -255,7 +252,7 @@ function note(m) {
   const box = $('notes'), drop = n => { if (n.gone) return; n.gone = true; clearTimeout(n.t); const end = () => { n.remove(); if (!box.children.length) try { box.hidePopover() } catch {} }; still() ? end() : n.animate([{}, { opacity: 0, transform: 'translateY(-10px) scale(.97)' }], { duration: 180, fill: 'forwards' }).onfinish = end }
   for (const o of [...box.children]) if (o.dataset.id === m.id) { clearTimeout(o.t); o.remove() }
   const x = el('button', { className: 'ic', onclick: () => drop(n) }, icon('M6 6l12 12M18 6L6 18')); x.setAttribute('aria-label', 'Dismiss')
-  const n = el('div', { className: 'nb' + (m.kind === 'ask' ? ' ask' : '') }, el('button', { className: 'nbt', onclick: () => { drop(n); close(); side(false); openChat(m.id) } }, clawd(m.kind === 'ask' ? 'wave' : 'stand'), el('span', {}, el('b', { textContent: m.title || 'Pocket' }), el('small', { textContent: m.body || '' }))), x)
+  const n = el('div', { className: 'nb' + (m.kind === 'ask' ? ' ask' : '') }, el('button', { className: 'nbt', onclick: () => { drop(n); close(); side(false); openChat(m.id) } }, clawd(m.kind === 'ask' ? 'wave' : 'stand', list.find(x => x.id === m.id)?.agent), el('span', {}, el('b', { textContent: m.title || 'Pocket' }), el('small', { textContent: m.body || '' }))), x)
   n.dataset.id = m.id; box.prepend(n); while (box.children.length > 3) { clearTimeout(box.lastChild.t); box.lastChild.remove() }
   onTop(box); const wait = () => { clearTimeout(n.t); n.t = setTimeout(() => drop(n), m.kind === 'ask' ? 15000 : 7000) }; wait(); n.onpointerenter = () => clearTimeout(n.t); n.onpointerleave = wait
 }
@@ -418,11 +415,12 @@ $('down').onclick = bottom
 
 // ---------- Clawd: types while Claude works, stands while it thinks, waves when it needs an answer ----------
 // Drawn on the same pixel grid as in the terminal. The delay ties every Clawd to the clock, so a redraw does not restart the movement.
-function clawd(pose) {
+function clawd(pose, k = 'claude') {
   const N = 'http://www.w3.org/2000/svg', s = document.createElementNS(N, 'svg')
-  const g = (cls, ...rs) => { const n = document.createElementNS(N, 'g'); n.setAttribute('class', cls); for (const [x, y, w, h] of rs) { const r = document.createElementNS(N, 'rect'); for (const [k, v] of Object.entries({ x, y, width: w, height: h })) r.setAttribute(k, v); n.append(r) } return n }
+  const g = (cls, ...rs) => { const n = document.createElementNS(N, 'g'); n.setAttribute('class', cls); for (const [x, y, w, h, c] of rs) { const r = document.createElementNS(N, 'rect'); for (const [k, v] of Object.entries({ x, y, width: w, height: h, ...(c ? { fill: c } : {}) })) r.setAttribute(k, v); n.append(r) } return n }
   const box = (cls, ...kids) => { const n = g(cls); n.append(...kids); return n }
   s.setAttribute('viewBox', '0 -2 18 14'); s.setAttribute('class', 'clawd ' + pose); s.setAttribute('aria-hidden', 'true'); s.style.setProperty('--t', `-${Date.now() % 60000}ms`)
+  if (k !== 'claude') { const p = pet(k); s.dataset.id = k; s.append(g('legs', ...p.legs), box('body', g('skin', ...p.skin), g('eyes', ...p.eyes), g('arm l', ...p.l), g('arm r', ...p.r)), g('lap', [5, 6, 8, 5], [3, 11, 12, 1]), g('logo', [8, 8, 2, 1])); return s }
   s.append(g('legs', [4, 7, 1, 4], [6, 7, 1, 4], [11, 7, 1, 4], [13, 7, 1, 4]),
     box('body', g('skin', [3, 0, 12, 8]), g('eyes', [5, 2, 1, 2], [12, 2, 1, 2]), g('arm l', [1, 4, 3, 2]), g('arm r', [14, 4, 3, 2])),
     g('lap', [5, 6, 8, 5], [3, 11, 12, 1]), g('logo', [8, 8, 2, 1]))
@@ -448,7 +446,7 @@ function drawHome() {
   const box = $('homeIn'); if (!box) return
   const all = (list.length ? list : store.get('homeList', [])).filter(s => !s.archived).sort((a, b) => b.at - a.at)
   const need = all.filter(s => s.asks), busy = all.filter(s => (s.busy || s.jobs) && !s.asks), rest = all.filter(s => !s.asks && !s.busy && !s.jobs).slice(0, 6)
-  const row = s => { const k = s.asks ? 'ask' : s.busy || s.jobs ? 'busy' : s.unread ? 'new1' : '', d = k === 'ask' ? clawd('wave') : k === 'busy' ? clawd('type') : k && el('span', { className: 'st ' + k })
+  const row = s => { const k = s.asks ? 'ask' : s.busy || s.jobs ? 'busy' : s.unread ? 'new1' : '', d = k === 'ask' ? clawd('wave', s.agent) : k === 'busy' ? clawd('type', s.agent) : k && el('span', { className: 'st ' + k })
     return idOf(s.id, 'button', { className: 'hrow', onclick: () => openChat(s.id) }, d || null, el('span', { className: 'ht' }, el('b', { textContent: s.title }), el('small', { textContent: [s.asks ? 'Waiting for you' : s.busy ? 'Working' : s.unread && !s.jobs ? 'New reply' : '', s.jobs ? `${s.jobs} task${s.jobs > 1 ? 's' : ''} running` : '', s.agent ? agentName(s.agent) : '', short(s.cwd), s.where ? `in ${s.where}` : ''].filter(Boolean).join(' · ') })), el('time', { textContent: ago(s.at) })) }
   const sec = (t, kids, cls = '') => kids.length ? el('section', { className: 'hsec ' + cls }, el('h3', { textContent: t }), el('div', { className: 'hcard' }, ...kids)) : null
   const dirs = [...new Set(all.map(s => s.cwd))].slice(0, 6).map(d => el('button', { className: 'hrow', onclick: () => { cwd = d; store.set('cwd', short(d)); commands = []; probe(); hello(); paint(); if (matchMedia('(hover:hover) and (pointer:fine)').matches) T.focus() } }, icon('M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'), el('span', { className: 'ht' }, el('b', { textContent: short(d).split('/').pop() || '/' }), el('small', { textContent: short(d) })), short(d) === short(cwd) ? el('em', { textContent: 'Selected' }) : null))
