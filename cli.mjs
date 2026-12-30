@@ -64,6 +64,7 @@ const COMMANDS = {
   async devices() { const d = (await ask('gate')).devices; out(d.length ? d.map(x => `${x.id}  ${x.name}${x.on ? '  (connected)' : ''}  last here ${new Date(x.seen).toLocaleString()}`).join('\n') : 'No paired devices.') },
   async unpair() { if (!args[0]) throw new Error('Give the id from: pocket devices'); await ask('unpair', { device: args[0] }); out('Removed. That device has no access any more.') },
   async llama() { const r = await ask('llama', { url: args[0] || '', key: process.env.LLAMA_API_KEY || '' }); out(args[0] ? `llama.cpp is at ${r.llama.url}` : 'The address of llama.cpp was cleared.') },
+  async deepseek() { const key = process.env.DEEPSEEK_API_KEY || (args[0] === 'off' ? '' : null); if (key == null) throw new Error('Give the key in the environment: DEEPSEEK_API_KEY=… pocket deepseek. To forget it: pocket deepseek off'); await ask('deepseek', { key: args[0] === 'off' ? '' : key }); out(args[0] === 'off' ? 'The DeepSeek key was removed.' : 'DeepSeek is ready.') },
   async status() { const g = await ask('gate'); out(`Pocket: running on 127.0.0.1:${PORT}\nTunnel: ${g.kind}${g.kind === 'off' ? '' : g.up ? ', up' : ', not up'}${g.url ? '  ' + g.url : ''}${g.error ? '\n  ' + g.error : ''}\nDevices: ${g.devices.length}`) },
   help() { out(`pocket setup                 find agents, turn on a tunnel, pair a phone
 pocket pair                  show a QR code for a new device
@@ -72,6 +73,7 @@ pocket unpair ID             take a device's access away
 pocket tunnel KIND           cloudflare, tailscale, own NAME, or off
 pocket agents                the agents on this machine
 pocket llama URL             the address of your llama.cpp server
+pocket deepseek              use DeepSeek, with the key in DEEPSEEK_API_KEY
 pocket status                what is running
 pocket start                 run Pocket here, without a service`) },
 }

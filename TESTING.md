@@ -19,7 +19,7 @@ Use the same `PORT` and `POCKET_STATE` for the other commands, such as `node cli
 |---|---|
 | Codex 0.164 | The real program with a stand-in model: approval, a command, reply, resume |
 | Gemini CLI 0.74, Qwen Code 0.35, opencode 1.19 | The real programs, first contact only. opencode also opened a session |
-| ACP and llama.cpp chats | Stand-ins only |
+| ACP, llama.cpp and DeepSeek chats | Stand-ins only |
 | Pairing, removing a device, strangers, wrong codes | Automatic tests, with a stand-in for cloudflared |
 | The page | Chromium at phone and laptop size |
 
@@ -31,6 +31,8 @@ Use the same `PORT` and `POCKET_STATE` for the other commands, such as `node cli
 - [ ] Copilot CLI, Cursor CLI, Goose: never started from Pocket. Their options come from their documentation
 - [ ] llama.cpp: a small model with `--jinja` (1 to 2 GB is enough), an edit, a command, Stop
 - [ ] llama.cpp without `--jinja`: a note appears and the chat goes on without tools
+- [ ] DeepSeek with a real key: a wrong key is refused, a chat with tools and several messages, an effort level, go on after a restart
+- [ ] On a real phone, with a picture as background: the model panel, More, `/` and + open and close smoothly
 - [ ] `./install.sh` on a clean machine: with sudo, with `POCKET_USER=1`, and without Claude Code
 - [ ] `pocket setup` with the real cloudflared: the download, the QR code, a phone on mobile data
 - [ ] Tailscale: `pocket tunnel tailscale`, then `off`. It must leave other `tailscale serve` entries alone

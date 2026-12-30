@@ -7,18 +7,16 @@ export default P => {
   const live = draw => { const box = el('div', { className: 'agp' }, say('Loading…')), put = (...k) => box.replaceChildren(...k.flat().filter(Boolean)); draw(put).catch(e => put(say(e.message))); return [box] }
   const busy = async (b, text, f) => { const t = b.textContent; b.disabled = true; b.textContent = text; try { await f() } catch (e) { toast(e.message) } finally { b.disabled = false; b.textContent = t } }
 
-  // ---------- which agent a new chat uses ----------
-  function choose(all, now, pick) {
-    sheet('Agent', el('div', { className: 'aglist' }, ...all.map(a => { const b = el('button', { onclick: () => { close(); pick(a.id) } }, face(a.id), el('span', {}, el('b', { textContent: a.name }), a.signedOut ? el('small', { textContent: 'Not signed in yet' }) : a.id === 'llama' ? el('small', { textContent: 'A model on your own machine' }) : null)); b.setAttribute('aria-pressed', a.id === now); return b })),
-      say('This is for new chats. A chat stays with the agent it was started with.'), btn('sec', 'Set up agents', () => { close(); P.setup() }), shut())
-  }
   const agents = () => live(async function draw(put) {
-    const r = await req('agents'), url = field('http://127.0.0.1:8080', { value: r.llama.url, inputMode: 'url' }), key = field('API key, if it has one', { type: 'password' })
+    const r = await req('agents'), url = field('http://127.0.0.1:8080', { value: r.llama.url, inputMode: 'url' }), key = field('API key, if it has one', { type: 'password' }), deep = field('sk-…', { type: 'password' }); deep.setAttribute('aria-label', 'DeepSeek key')
     if (r.llama.key) key.placeholder = 'A key is saved. Leave empty to remove it'
     const keep = btn('mini', 'Save', () => busy(keep, 'Saving…', async () => { await req('llama', { url: url.value, key: key.value }); await draw(put); toast('Saved') }))
+    if (r.deepseek.key) deep.placeholder = 'Leave empty to remove the key'
+    const dkeep = btn('mini', 'Save', () => busy(dkeep, 'Trying…', async () => { await req('deepseek', { key: deep.value }); await draw(put); toast('Saved') }))
     put(h3('On this machine'), card(...(r.agents.length ? r.agents.map(a => el('div', { className: 'line' }, face(a.id), icon1(a.name, a.signedOut ? `Not signed in. Run in a terminal: ${a.login}` : a.models.length ? `${a.models.length} model${a.models.length > 1 ? 's' : ''}` : 'Ready'))) : [say('No agents other than Claude Code were found.')])),
-      say('Install an agent and sign in to it in a terminal, then open this page again. Pocket finds Codex, Gemini CLI, opencode, Qwen Code, Copilot CLI, Cursor CLI and Goose.'),
-      h3('llama.cpp'), card(url, key, el('div', { className: 'line' }, icon1('Address of llama-server', 'Start it with --jinja, so the model can use tools'), keep)))
+      say('Install an agent and sign in to it in a terminal, then open this page again. Pocket also finds these by itself: Codex, Gemini CLI, opencode, Qwen Code, Copilot CLI, Cursor CLI and Goose.'),
+      h3('llama.cpp'), card(url, key, el('div', { className: 'line' }, icon1('Address of llama-server', 'Start it with --jinja, so the model can use tools'), keep)),
+      h3('DeepSeek'), card(r.deepseek.env ? say('The key comes from DEEPSEEK_API_KEY on this machine.') : deep, r.deepseek.env ? null : el('div', { className: 'line' }, icon1(r.deepseek.key ? 'A key is saved' : 'Key from platform.deepseek.com', 'Messages, and files it reads for you, go to DeepSeek’s servers'), dkeep)))
   })
 
   // ---------- devices ----------
@@ -43,5 +41,5 @@ export default P => {
       say('Only paired devices get in. A paired device can do anything your user can do on this machine.'),
       h3('Paired devices'), card(...(g.devices.length ? g.devices.map(d => { const b = btn('mini', 'Remove', async () => { if (!b.sure) { b.sure = true; b.textContent = 'Tap again'; return } try { again(await req('unpair', { device: d.id })) } catch (e) { toast(e.message) } }); return el('div', { className: 'line' }, icon1(d.name, d.on ? 'Connected now' : `Last here: ${ago(d.seen)}`), b) }) : [say('None yet.')])))
   })
-  return { choose, agents, devices }
+  return { agents, devices }
 }

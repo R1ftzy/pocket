@@ -7,6 +7,7 @@ import path from 'node:path'
 import * as codex from './codex.mjs'
 import * as acp from './acp.mjs'
 import * as llama from './llama.mjs'
+import * as deepseek from './deepseek.mjs'
 
 const HOME = os.homedir()
 const KNOWN = [
@@ -27,18 +28,19 @@ export function which(bin) {
   return null
 }
 
-// agents.json: {"llama": {"url", "key"}, "agents": [{"id", "name", "command", "args", "env"}]}. The programs in it speak ACP.
+// agents.json: {"llama": {"url", "key"}, "deepseek": {"key"}, "agents": [{"id", "name", "command", "args", "env"}]}. The programs in it speak ACP.
 export function settings(STATE) {
   try { const s = JSON.parse(fs.readFileSync(path.join(STATE, 'agents.json'), 'utf8')); return s && typeof s === 'object' ? s : {} } catch (e) { if (e.code !== 'ENOENT') console.warn('agents.json could not be read:', e.message); return {} }
 }
 export function known(STATE) {
-  const s = settings(STATE), own = (Array.isArray(s.agents) ? s.agents : []).filter(a => ID.test(a?.id) && a.id !== 'claude' && a.id !== 'llama' && typeof a.command === 'string')
+  const s = settings(STATE), own = (Array.isArray(s.agents) ? s.agents : []).filter(a => ID.test(a?.id) && !['claude', 'llama', 'deepseek'].includes(a.id) && typeof a.command === 'string')
     .map(a => ({ id: a.id, name: String(a.name || a.id).slice(0, 40), bins: [a.command], args: (a.args || []).map(String), env: a.env, drive: acp }))
-  return [...KNOWN.filter(k => !own.some(o => o.id === k.id)), ...own, { id: 'llama', name: 'llama.cpp', drive: llama, url: process.env.LLAMA_URL || s.llama?.url || llama.URL0, key: process.env.LLAMA_API_KEY || s.llama?.key || '', set: !!(process.env.LLAMA_URL || s.llama?.url) }]
+  return [...KNOWN.filter(k => !own.some(o => o.id === k.id)), ...own, { id: 'llama', name: 'llama.cpp', drive: llama, url: process.env.LLAMA_URL || s.llama?.url || llama.URL0, key: process.env.LLAMA_API_KEY || s.llama?.key || '', set: !!(process.env.LLAMA_URL || s.llama?.url), needs: 'address' },
+    { id: 'deepseek', name: 'DeepSeek', drive: deepseek, url: process.env.DEEPSEEK_URL || deepseek.URL0, key: process.env.DEEPSEEK_API_KEY || s.deepseek?.key || '', needs: 'key' }]
 }
-// Who is here. The llama.cpp server counts when it answers, or when you gave its address.
+// Who is here. The llama.cpp server counts when it answers, or when you gave its address; DeepSeek when it has a key.
 export async function found(STATE) {
-  return (await Promise.all(known(STATE).map(async a => a.id === 'llama' ? { ...a, here: a.set || await llama.probe(a, 700).then(() => true, () => false) } : { ...a, cmd: a.bins.map(which).find(Boolean) }))).filter(a => a.cmd || a.here)
+  return (await Promise.all(known(STATE).map(async a => a.id === 'llama' ? { ...a, here: a.set || await llama.probe(a, 700).then(() => true, () => false) } : a.id === 'deepseek' ? { ...a, here: !!a.key } : { ...a, cmd: a.bins.map(which).find(Boolean) }))).filter(a => a.cmd || a.here)
 }
 
 export function makeAgents({ hasClaude, STATE, Live, cleanEnv, clients, pushList, about, cut, slim }) {
@@ -51,14 +53,14 @@ export function makeAgents({ hasClaude, STATE, Live, cleanEnv, clients, pushList
   let here = [], hereAt = 0, looking = null
   const view = () => here.map(a => ({ id: a.id, name: a.name, modes: a.drive.modes, models: db.models[a.id] || [], signedOut: !!a.signedOut, login: a.login || '' }))
   // The ones that are not here, and how to get them.
-  const missing = () => known(STATE).filter(k => !here.some(a => a.id === k.id)).map(a => ({ id: a.id, name: a.name, npm: a.npm || '', site: a.site || '' }))
+  const missing = () => known(STATE).filter(k => !here.some(a => a.id === k.id)).map(a => ({ id: a.id, name: a.name, npm: a.npm || '', site: a.site || '', needs: a.needs || '' }))
   const tell = () => { for (const c of clients) c.tx({ t: 'agents', agents: view(), missing: missing(), claude: hasClaude() }) }
   function look(force) {
     if (!force && Date.now() - hereAt < 30e3) return Promise.resolve(view())
     return looking ??= found(STATE).then(l => { const old = JSON.stringify(view()); here = l.map(a => ({ ...a, signedOut: here.find(x => x.id === a.id)?.signedOut })); hereAt = Date.now(); if (JSON.stringify(view()) !== old) tell(); return view() }).finally(() => { looking = null })
   }
   const learn = (id, l) => { const s = JSON.stringify(l); if (!l.length || s === JSON.stringify(db.models[id])) return; db.models[id] = JSON.parse(s); save(); tell() }
-  const pick = async id => { await look(); let a = here.find(x => x.id === id); if (!a) { await look(true); a = here.find(x => x.id === id) } if (!a) throw new Error(`${known(STATE).find(x => x.id === id)?.name || 'This agent'} was not found on this machine`); return a }
+  const pick = async id => { await look(); let a = here.find(x => x.id === id); if (!a) { await look(true); a = here.find(x => x.id === id) } if (!a) throw new Error(id === 'deepseek' ? 'DeepSeek needs a key. Add it in Settings, Agents.' : `${known(STATE).find(x => x.id === id)?.name || 'This agent'} was not found on this machine`); return a }
   // The models of an agent, where it can tell them without starting a chat.
   async function probe(id, cwd) {
     const a = await pick(id); if (!a.drive.probe) return []
@@ -133,6 +135,8 @@ export function makeAgents({ hasClaude, STATE, Live, cleanEnv, clients, pushList
     }
   }
 
+  // The file holds keys, so only you may read it, also when it was there before.
+  const keep = s => { const f = path.join(STATE, 'agents.json'); fs.mkdirSync(STATE, { recursive: true, mode: 0o700 }); fs.writeFileSync(f + '.tmp', JSON.stringify(s, null, 2) + '\n', { mode: 0o600 }); fs.renameSync(f + '.tmp', f); return Promise.resolve(looking).catch(() => {}).then(() => look(true)) }
   const read = async id => { const l = []; for (const x of (await fsp.readFile(file(id), 'utf8').catch(() => '')).split('\n')) if (x) try { l.push(JSON.parse(x)) } catch {} return l }
   return {
     has, look, probe, tell, view, missing,
@@ -159,8 +163,16 @@ export function makeAgents({ hasClaude, STATE, Live, cleanEnv, clients, pushList
     setLlama(url, key) {
       const s = settings(STATE); if (!url) delete s.llama
       else { const u = new URL(/^https?:/.test(url) ? url : 'http://' + url); if (!/^https?:$/.test(u.protocol)) throw new Error('The address must start with http'); s.llama = { url: u.href.replace(/\/+$/, ''), ...(key ? { key: String(key) } : {}) } }
-      fs.mkdirSync(STATE, { recursive: true, mode: 0o700 }); fs.writeFileSync(path.join(STATE, 'agents.json'), JSON.stringify(s, null, 2) + '\n', { mode: 0o600 }); return look(true)
+      return keep(s)
     },
+    // A key is tried before it is kept. No key: forget it.
+    async setDeepseek(key) {
+      key = String(key || '').trim(); const s = settings(STATE); if (!key) { delete s.deepseek; return keep(s) }
+      if (!/^[\x21-\x7e]{1,300}$/.test(key)) throw new Error('That does not look like a key')
+      const a = known(STATE).find(x => x.id === 'deepseek'), r = await deepseek.probe({ ...a, key }).catch(e => { throw new Error(e.cause ? `DeepSeek could not be reached: ${e.cause.code || e.message}` : /accept/.test(e.message) ? 'DeepSeek did not accept this key' : e.message) })
+      s.deepseek = { key }; await keep(s); learn('deepseek', r.models)
+    },
+    deepseek: () => ({ key: !!known(STATE).find(x => x.id === 'deepseek').key, env: !!process.env.DEEPSEEK_API_KEY }),
     llama: () => { const a = known(STATE).find(x => x.id === 'llama'); return { url: a.url, key: !!a.key } },
   }
 }

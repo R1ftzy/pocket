@@ -79,3 +79,20 @@ test('llama.cpp', async t => {
   })
   await t.test('goes on without tools when the server has none', async () => { L.noTools = true; const x = await P.client(); await x.say('hello', { agent: 'llama' }); await x.idle(); assert.match(note(x), /--jinja/); assert.deepEqual(texts(x), ['Got: hello']) })
 })
+
+test('DeepSeek', async t => {
+  const L = await fakeLlama(); L.key = 'sk-good'; let P = await pocket({ DEEPSEEK_URL: L.url }), c = await P.client(), id; t.after(async () => { L.closeAllConnections(); L.close(); await P.stop() })
+  const f = path.join(P.home, 'state/agents.json'), saved = () => JSON.parse(fs.readFileSync(f, 'utf8'))
+  await t.test('needs a key first', async () => { const r = await c.rpc('agents'); assert.ok(!r.agents.some(a => a.id === 'deepseek')); assert.equal(c.last('agents').missing.find(a => a.id === 'deepseek').needs, 'key'); await assert.rejects(c.rpc('probe', { agent: 'deepseek' }), /needs a key/) })
+  await t.test('refuses a wrong key and does not keep it', async () => { await assert.rejects(c.rpc('deepseek', { key: 'sk-bad' }), /did not accept/); assert.equal(saved().deepseek, undefined) })
+  await t.test('keeps a good key for you only, and never sends it to the page', async () => {
+    const r = await c.rpc('deepseek', { key: ' sk-good ' }); assert.deepEqual(r.deepseek, { key: true, env: false }); assert.equal(saved().deepseek.key, 'sk-good'); assert.ok(saved().agents.length); assert.equal(fs.statSync(f).mode & 0o777, 0o600)
+    const a = r.agents.find(a => a.id === 'deepseek') || (await c.rpc('agents')).agents.find(a => a.id === 'deepseek'); assert.deepEqual(a.models.map(m => m.name), ['Flash', 'V4 Pro']); assert.ok(!JSON.stringify(c.got).includes('sk-good'))
+  })
+  await t.test('sends the thoughts back, with a model and the effort', async () => {
+    fs.writeFileSync(path.join(P.work, 'a.txt'), 'one'); id = await c.say('use read_file {"path":"a.txt"}', { agent: 'deepseek', effort: 'max' }); await c.idle(); await c.say('more', { id }); await c.idle(); assert.deepEqual(texts(c), ['Got: more'])
+    const m = L.seen.at(-1); assert.equal(m.model, 'deepseek-flash'); assert.equal(m.reasoning_effort, 'max'); assert.ok(m.messages.some(x => x.reasoning_content === 'Hm.'))
+  })
+  await t.test('goes on after a restart', async () => { await P.stop(true); P = await pocket({ DEEPSEEK_URL: L.url }, P.home); c = await P.client(); await c.say('again', { id }); await c.idle(); assert.deepEqual(texts(c), ['Got: again']); assert.ok(L.seen.at(-1).messages.some(x => x.reasoning_content === 'Hm.')) })
+  await t.test('can forget the key', async () => { await c.rpc('deepseek', { key: '' }); assert.equal(saved().deepseek, undefined); assert.ok(!(await c.rpc('agents')).agents.some(a => a.id === 'deepseek')) })
+})

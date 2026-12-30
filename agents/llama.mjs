@@ -1,5 +1,6 @@
 // A model on your own machine, served by llama.cpp (`llama-server`). It is only a model, so the agent around it is here:
-// it gets a few tools, and Pocket asks you before it changes anything. Any other server with the same chat API works too.
+// it gets a few tools, and Pocket asks you before it changes anything. Any other server with the same chat API works too;
+// `api` tells what is different there (see deepseek.mjs).
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
@@ -24,35 +25,44 @@ const WRITE = [
   fn('run_command', 'Run a shell command in the working folder. It is stopped after two minutes.', { command: 'The command' })]
 const cut = (s, n = OUT) => s.length > n ? s.slice(0, n * .7) + `\n… ${s.length - n} characters left out …\n` + s.slice(-n * .3) : s
 
+const LOCAL = { name: 'The llama.cpp server', chat: '/v1/chat/completions', list: '/v1/models', props: true, model: (id, i) => ({ value: id, name: path.basename(id).replace(/\.gguf$/i, ''), description: 'On your own machine', efforts: [], def: !i }),
+  down: (o, e) => `No llama.cpp server at ${at(o, '')}: ${e.cause?.code || e.message}\nStart one, for example: llama-server -m model.gguf --jinja` }
+const refused = (api, code, why) => new Error(api.errors?.[code] || (code === 401 ? `${api.name} wants an API key` : `${api.name} answered ${code}${why ? ': ' + why : ''}`))
 const head = o => ({ 'content-type': 'application/json', ...(o.key ? { authorization: `Bearer ${o.key}` } : {}) })
 const at = (o, p) => String(o.url || URL0).replace(/\/+$/, '').replace(/\/v1$/, '') + p
 export async function probe(o, ms = 1500) {
-  const r = await fetch(at(o, '/v1/models'), { headers: head(o), signal: AbortSignal.timeout(ms) })
-  if (!r.ok) throw new Error(r.status === 401 ? 'The llama.cpp server wants an API key' : `The llama.cpp server answered ${r.status}`)
-  return { models: ((await r.json()).data || []).map((m, i) => ({ value: m.id, name: path.basename(m.id).replace(/\.gguf$/i, ''), description: 'On your own machine', efforts: [], def: !i })) }
+  const api = o.api || LOCAL, r = await fetch(at(o, api.list), { headers: head(o), signal: AbortSignal.timeout(ms) })
+  if (!r.ok) throw refused(api, r.status)
+  return { models: ((await r.json()).data || []).map((m, i) => api.model(String(m.id), i)) }
 }
 
 export async function open(o, on) {
-  let ac = null, tools = true, size = 0
+  const api = o.api || LOCAL; let ac = null, tools = true, size = api.size || 0
   const real = async p => { let d = p; for (;;) { try { return path.join(await fs.realpath(d), path.relative(d, p)) } catch { const up = path.dirname(d); if (up === d) return p; d = up } } }
   const root = await real(o.cwd), full = p => path.resolve(o.cwd, String(p ?? '.').replace(/^~(?=\/|$)/, os.homedir()))
   // Whether a path is in the working folder, also after its links are followed.
   const inside = async p => { const r = await real(p); return r === root || r.startsWith(root === '/' ? '/' : root + '/') }
-  const list = await probe(o, 5000).catch(e => { throw new Error(`No llama.cpp server at ${at(o, '')}: ${e.cause?.code || e.message}\nStart one, for example: llama-server -m model.gguf --jinja`) }); on.models(list.models)
-  fetch(at(o, '/props'), { headers: head(o), signal: AbortSignal.timeout(5000) }).then(r => r.json()).then(p => { size = p.default_generation_settings?.n_ctx || p.n_ctx || 0 }).catch(() => {})
+  const list = await probe(o, 5000).catch(e => { throw new Error(api.down(o, e)) }); on.models(list.models)
+  if (api.props) fetch(at(o, '/props'), { headers: head(o), signal: AbortSignal.timeout(5000) }).then(r => r.json()).then(p => { size = p.default_generation_settings?.n_ctx || p.n_ctx || 0 }).catch(() => {})
 
   // What was said before, from Pocket's own copy of the chat.
-  const talk = []
-  for (const i of o.items || []) { const role = i.k === 'user' ? 'user' : i.k === 'text' ? 'assistant' : ''; if (!role || !i.text) continue; const last = talk.at(-1); if (last?.role === role) last.content += '\n\n' + i.text; else talk.push({ role, content: i.text }) }
+  const talk = []; let mind = ''
+  for (const i of o.items || []) {
+    if (i.k === 'think') { mind += i.text || ''; continue }
+    const role = i.k === 'user' ? 'user' : i.k === 'text' ? 'assistant' : ''; if (!role || !i.text) continue
+    let last = talk.at(-1); if (last?.role === role) last.content += '\n\n' + i.text; else talk.push(last = { role, content: i.text })
+    if (api.mind && role === 'assistant') last.reasoning_content = (last.reasoning_content || '') + mind; mind = ''
+  }
 
-  async function reply(mode, model) {
+  async function reply(mode, model, effort) {
+    if (!model && api.pick) model = (list.models.find(m => m.def) || list.models[0])?.value
     const system = `You are a helpful coding assistant working in ${o.cwd} on the user's machine (${os.platform()}). Use the tools to look at files and do the work, and do not guess what is in a file. Keep answers short. ${mode === 'plan' ? 'You can only read: describe the changes instead of making them. ' : ''}${o.about || ''}`
-    const body = { ...(model ? { model } : {}), stream: true, stream_options: { include_usage: true }, messages: [{ role: 'system', content: system }, ...talk], ...(tools ? { tools: mode === 'plan' ? READ : [...READ, ...WRITE] } : {}) }
-    const r = await fetch(at(o, '/v1/chat/completions'), { method: 'POST', headers: head(o), body: JSON.stringify(body), signal: ac.signal })
+    const body = { ...(model ? { model } : {}), ...(effort && api.mind ? { reasoning_effort: effort } : {}), stream: true, stream_options: { include_usage: true }, messages: [{ role: 'system', content: system }, ...talk], ...(tools ? { tools: mode === 'plan' ? READ : [...READ, ...WRITE] } : {}) }
+    const r = await fetch(at(o, api.chat), { method: 'POST', headers: head(o), body: JSON.stringify(body), signal: ac.signal })
     if (!r.ok) {
       const t = await r.text(); let why = t; try { why = JSON.parse(t).error?.message || t } catch {}
-      if (tools && /jinja|tools?\b.*(support|param)/i.test(why)) { tools = false; on.items([{ k: 'note', text: 'This model has no tools here, so it can only talk. Start llama-server with --jinja and a model that can call tools.' }]); return reply(mode, model) }
-      throw new Error(`The llama.cpp server answered ${r.status}: ${why.slice(0, 600)}`)
+      if (tools && /jinja|tools?\b.*(support|param)/i.test(why)) { tools = false; on.items([{ k: 'note', text: 'This model has no tools here, so it can only talk. Start llama-server with --jinja and a model that can call tools.' }]); return reply(mode, model, effort) }
+      throw refused(api, r.status, why.slice(0, 600))
     }
     const out = { role: 'assistant', content: '' }, calls = []; let buf = '', think = ''; const dec = new TextDecoder()
     const line = l => {
@@ -66,7 +76,9 @@ export async function open(o, on) {
     }
     try {
       for await (const b of r.body) { buf += dec.decode(b, { stream: true }); const l = buf.split('\n'); buf = l.pop(); for (const x of l) line(x) } if (buf) line(buf)
-    } catch (e) { if (out.content) talk.push(out); throw e }
+    } catch (e) { if (api.mind) out.reasoning_content = think; if (out.content) talk.push(out); throw e }
+    // Some services want the thoughts of earlier answers back, or they refuse the next message.
+    if (api.mind) out.reasoning_content = think
     on.settle(); const c = calls.filter(Boolean); c.forEach((x, i) => { x.id ||= `call_${Date.now()}_${i}` }); if (c.length) out.tool_calls = c
     if (out.content || c.length) talk.push(out); return c
   }
@@ -111,7 +123,7 @@ export async function open(o, on) {
       talk.push({ role: 'user', content: images.length ? [...(text ? [{ type: 'text', text }] : []), ...images.map(i => ({ type: 'image_url', image_url: { url: `data:${i.type};base64,${i.data}` } }))] : text })
       try {
         for (let n = 0; n < STEPS; n++) {
-          const calls = await reply(mode, s.model); if (!calls.length) return {}
+          const calls = await reply(mode, s.model, s.effort); if (!calls.length) return {}
           for (const c of calls) { ac.signal.throwIfAborted(); const r = await use(c, mode); talk.push({ role: 'tool', tool_call_id: c.id, content: r.text || 'Done' }) }
         }
         return { error: `Stopped after ${STEPS} steps. Send a message to go on.` }
@@ -119,7 +131,7 @@ export async function open(o, on) {
         // Every call needs an answer, or the server refuses the next message.
         const i = talk.findLastIndex(m => m.tool_calls); if (i >= 0) for (const c of talk[i].tool_calls) if (!talk.slice(i).some(m => m.tool_call_id === c.id)) talk.push({ role: 'tool', tool_call_id: c.id, content: 'Stopped by the user' })
         if (ac.signal.aborted || e.name === 'AbortError') return { stopped: true }
-        throw e.cause?.code ? new Error(`The llama.cpp server is gone (${e.cause.code})`) : e
+        throw e.cause?.code ? new Error(`${api.name} is gone (${e.cause.code})`) : e
       }
     },
     async stop() { ac?.abort() }, async mode(m) { mode = m }, async tune() {}, close() { ac?.abort() },

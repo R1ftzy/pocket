@@ -13,9 +13,12 @@ export const wait = async (f, ms = 8000) => { const t = Date.now(); for (;;) { c
 // A stand-in for llama-server. It asks for the tool named in the message, once, and then tells what it got.
 export async function fakeLlama() {
   const seen = [], s = http.createServer(async (q, r) => {
-    if (q.url === '/v1/models') return r.end(JSON.stringify({ data: [{ id: '/models/tiny.gguf' }] })); if (q.url === '/props') return r.end(JSON.stringify({ default_generation_settings: { n_ctx: 1000 } }))
+    if (s.key && q.headers.authorization !== `Bearer ${s.key}`) { r.statusCode = 401; return r.end('{}') }
+    if (q.url === '/models') return r.end(JSON.stringify({ data: [{ id: 'deepseek-flash' }, { id: 'deepseek-v4-pro' }] })); if (q.url === '/v1/models') return r.end(JSON.stringify({ data: [{ id: '/models/tiny.gguf' }] })); if (q.url === '/props') return r.end(JSON.stringify({ default_generation_settings: { n_ctx: 1000 } }))
     let b = ''; for await (const x of q) b += x; const m = JSON.parse(b), last = m.messages.at(-1); seen.push(m)
     if (s.noTools && m.tools) { r.statusCode = 500; return r.end(JSON.stringify({ error: { message: 'tools param requires --jinja flag' } })) }
+    // Like DeepSeek: with tools, the thoughts of all earlier answers must come back.
+    if (s.key && m.tools && m.messages.some(x => x.role === 'assistant' && typeof x.reasoning_content !== 'string')) { r.statusCode = 400; return r.end(JSON.stringify({ error: { message: 'reasoning_content is missing' } })) }
     r.writeHead(200, { 'content-type': 'text/event-stream' }); const d = o => r.write(`data: ${JSON.stringify(o)}\n\n`), t = last.role === 'user' && /^use (\w+) (.*)$/s.exec(last.content)
     if (last.content === 'hang') return void d({ choices: [{ delta: { content: 'Working' } }] })
     if (t) { d({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: t[1], arguments: t[2].slice(0, 5) } }] } }] }); d({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: t[2].slice(5) } }] } }] }) }

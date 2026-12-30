@@ -127,7 +127,8 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
   return {
     probe: async ({ cwd, agent }) => agent && agent !== 'claude' ? agents.probe(agent, checkDir(cwd)) : probe(checkDir(cwd)),
     // ---------- agents other than Claude Code, and paired devices ----------
-    agents: async () => ({ agents: await agents.look(true), llama: agents.llama() }),
+    agents: async () => ({ agents: await agents.look(true), llama: agents.llama(), deepseek: agents.deepseek() }),
+    deepseek: async ({ key }) => { await agents.setDeepseek(key); return { agents: agents.view(), deepseek: agents.deepseek() } },
     llama: async ({ url, key }) => { await agents.setLlama(String(url || '').trim(), key); return { agents: agents.view(), llama: agents.llama() } },
     gate: async () => gate().info(),
     pair: async () => gate().offer(),

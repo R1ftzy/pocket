@@ -80,13 +80,19 @@ At the end the installer offers to turn on a tunnel and shows a QR code for your
 | Qwen Code | ACP, `qwen --acp` | `qwen` |
 | Copilot CLI, Cursor CLI, Goose | ACP | their own command |
 | llama.cpp | the chat API of `llama-server` | nothing |
+| DeepSeek | the DeepSeek API | your own API key |
 
 ACP is the [Agent Client Protocol](https://agentclientprotocol.com). Pocket finds the installed agents by itself. Choose one on the home page,
-under **With**, or at the top of the model panel, where the dashed circle adds an agent that is not installed yet. A chat stays with the agent it was started with.
+under **With**, or in the model panel. The panel shows the three you used last; **More** turns it into a wheel with all of them, also those that
+still need to be installed, signed in to or given a key. A chat stays with the agent it was started with.
 
 **llama.cpp.** Start a server with a model that can call tools: `llama-server -m model.gguf --jinja`. Pocket looks at `http://127.0.0.1:8080`;
 for another address use Settings, Agents, or `pocket llama URL`. The model gets tools to read, search and edit files and to run commands.
 It reads files in the chat's folder without asking, and asks before everything else.
+
+**DeepSeek.** It has no program of its own, so Pocket gives it the same tools and the same questions as llama.cpp. Paste a key from platform.deepseek.com in
+the wheel or in Settings, Agents, or run `DEEPSEEK_API_KEY=… pocket deepseek`. The key stays in `agents.json` on your machine, readable only by you. Your messages,
+and the files it reads for you, go to DeepSeek's servers.
 
 **Another ACP agent.** Add it to `~/.local/state/pocket/agents.json`:
 
@@ -173,7 +179,7 @@ Pocket's own data (notification keys, unread marks, bookmarks, uploads, cached f
 | `projects.mjs` | Finds the project of each chat |
 | `git.mjs` | Reads the state of your repositories. It changes nothing |
 | `share.mjs`, `public/share.js` | The shared page of a chat |
-| `agents/` | Agents other than Claude Code: `codex.mjs`, `acp.mjs`, `llama.mjs`, and their chats in `index.mjs` |
+| `agents/` | Agents other than Claude Code: `codex.mjs`, `acp.mjs`, `llama.mjs`, `deepseek.mjs`, and their chats in `index.mjs` |
 | `gate.mjs`, `public/pair.*` | The port for paired devices, pairing and the tunnel |
 | `cli.mjs` | The `pocket` command |
 | `push.mjs`, `public/sw.js` | Notifications |
