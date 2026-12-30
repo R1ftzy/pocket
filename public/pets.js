@@ -60,16 +60,13 @@ const dotAt = (t, works) => {
   for (const k of [0, 1]) { const ex = Math.round(mix(S.eyes[k], E.eyes[k], q)); if (near.white) for (let v = 0; v < 3; v++) for (let w = -1; w < 2; w++) put(3, ex + w, ey - 1 + v); if (!shut) put(4, ex + look, ey); put(4, ex + look, ey + 1) }
   return [[tone(c, 0), px[0]], [tone(c, .38), px[1]], [tone(c, -.22), px[2]], ['#fff', px[3]], ['#1d1512', px[4]]]
 }
-// One clock for all of them, so two on the page always look the same. Twelve pictures a second, as sprites have. It stops when none is left, and rests with the battery saver on.
-const live = new Set(); let tick = 0
+// One clock for all of them, so two on the page always look the same. Twelve pictures a second, as sprites have.
+// It looks for the dots on the page each time: one that is taken off and put back later goes on moving.
+const all = document.getElementsByClassName('dotty'); let tick = 0
 const drawDot = s => { const works = s.classList.contains('type'); dotAt(window.still?.() ? 0 : Date.now() % 145e8, works).forEach(([c, d], i) => { s.dot[i].setAttribute('fill', c); s.dot[i].setAttribute('d', d); if (i === 2) for (const a of s.querySelectorAll('.arm')) a.setAttribute('fill', c) }) }
-const beat = () => {
-  for (const s of live) if (!s.isConnected) live.delete(s)
-  if (!live.size) { clearInterval(tick); tick = 0; return }
-  if (!document.hidden && !window.still?.() && !document.documentElement.classList.contains('saver')) for (const s of live) drawDot(s)
-}
+const beat = () => { if (!document.hidden && !window.still?.()) for (const s of all) if (s.dot) drawDot(s) }
 // `lap`: the laptop and the hands, for while it works.
 export function dotPet(s, ...lap) {
   s.dot = Array.from({ length: 5 }, () => document.createElementNS('http://www.w3.org/2000/svg', 'path')); s.append(...s.dot, ...(s.classList.contains('type') ? lap : []))
-  drawDot(s); live.add(s); tick ||= setInterval(beat, 83); return s
+  s.classList.add('dotty'); drawDot(s); tick ||= setInterval(beat, 83); return s
 }
