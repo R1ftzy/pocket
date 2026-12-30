@@ -75,10 +75,10 @@ const TRASH = path.join(HOME, '.local/share/Trash')
 async function move(a, b) { try { await fsp.rename(a, b) } catch (e) { if (e.code !== 'EXDEV') throw e; await fsp.cp(a, b, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, errorOnExist: true, force: false }); await fsp.rm(a, { recursive: true }) } }
 const guard = p => { if (p === '/' || p === HOME || HOME.startsWith(p + '/')) throw new Error('This folder cannot be moved or deleted'); return p }
 
-export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, history, openElsewhere, pushList, probe }) {
+export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, history, openElsewhere, pushList, probe, agents, chatInfo, gate }) {
   const need = id => { if (!UUID.test(id)) throw new Error('Open a chat first'); return id }
   const sharing = new Set()
-  const cwdOf = async id => lives.get(id)?.cwd || (await getSessionInfo(id))?.cwd || HOME
+  const cwdOf = async id => lives.get(id)?.cwd || (await chatInfo(id))?.cwd || HOME
 
   // Use the running chat, or a short-lived Claude Code that reads the chat and saves nothing.
   async function withQuery({ id, cwd }, fn) {
@@ -125,7 +125,14 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
   }
 
   return {
-    probe: async ({ cwd }) => probe(checkDir(cwd)),
+    probe: async ({ cwd, agent }) => agent && agent !== 'claude' ? agents.probe(agent, checkDir(cwd)) : probe(checkDir(cwd)),
+    // ---------- agents other than Claude Code, and paired devices ----------
+    agents: async () => ({ agents: await agents.look(true), llama: agents.llama() }),
+    llama: async ({ url, key }) => { await agents.setLlama(String(url || '').trim(), key); return { agents: agents.view(), llama: agents.llama() } },
+    gate: async () => gate().info(),
+    pair: async () => gate().offer(),
+    unpair: async ({ device }) => gate().drop(String(device)),
+    tunnel: async ({ kind, name, token }) => gate().tunnel(String(kind), name, token),
     async files({ cwd, q }) {
       const all = await fileList(checkDir(cwd)), s = String(q || '').toLowerCase()
       if (!s) return all.filter(f => !f.slice(0, -1).includes('/')).slice(0, 40)
@@ -280,6 +287,7 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
       return out || 'Claude gave no answer.'
     },
     async tasks({ id, stop, background }) {
+      if (agents.has(id)) return []
       const l = lives.get(need(id)); if (!l) return []
       if (stop) await l.q.stopTask(String(stop))
       if (background) await l.q.backgroundTasks()
@@ -307,14 +315,14 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
       return hits.slice(-100).reverse()
     },
     async export({ id }) {
-      const info = await getSessionInfo(need(id)), items = lives.get(id)?.items || await history(id)
-      const body = items.map(i => i.k === 'user' ? `## You\n\n${i.text}${i.images ? `\n\n[${i.images} photo(s)]` : ''}` : i.k === 'text' ? `## Claude\n\n${i.text}` : i.k === 'tool' ? `> ${i.name}: ${String(i.input.description || i.input.command || i.input.file_path || i.input.pattern || '').replace(/\s+/g, ' ').slice(0, 200)}` : '').filter(Boolean).join('\n\n')
+      const info = await chatInfo(need(id)), items = lives.get(id)?.items || await history(id)
+      const body = items.map(i => i.k === 'user' ? `## You\n\n${i.text}${i.images ? `\n\n[${i.images} photo(s)]` : ''}` : i.k === 'text' ? `## ${agents.has(id) ? agents.name(id) : 'Claude'}\n\n${i.text}` : i.k === 'tool' ? `> ${i.name}: ${String(i.input.description || i.input.command || i.input.file_path || i.input.pattern || '').replace(/\s+/g, ' ').slice(0, 200)}` : '').filter(Boolean).join('\n\n')
       return { title: info?.customTitle || info?.summary || 'Chat', text: body }
     },
     // ---------- a shared page of the chat ----------
     // Messages are known by their text, so one that was left out stays left out in an update.
     async share({ id }) {
-      const info = await getSessionInfo(need(id)), items = (lives.get(id)?.items || await history(id)).filter(i => i.k === 'user' || i.k === 'text' && i.text?.trim())
+      const info = await chatInfo(need(id)), items = (lives.get(id)?.items || await history(id)).filter(i => i.k === 'user' || i.k === 'text' && i.text?.trim())
       const s = saved.share[id]; let now = null
       if (s) try { const p = await look(s.slug); if (p) now = { ...p, at: s.at, seen: s.seen }; else if (saved.share[id] === s) { delete saved.share[id]; save(); pushList() } } catch (e) { now = { away: e.message } }
       return { can: await canShare(), title: info?.customTitle || info?.summary || 'Chat', now, skip: s?.skip || [], items: items.map((i, n) => ({ n, k: i.k, text: i.text || '', images: i.images || 0, h: createHash('sha256').update(i.k + (i.text || '')).digest('hex').slice(0, 12) })) }
@@ -351,7 +359,7 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
     async search({ q }) {
       q = String(q || '').trim(); if (q.length < 3) return []
       const { out } = await run('rg', ['-l', '-i', '-F', '--max-depth', '2', '-g', '*.jsonl', '-e', JSON.stringify(q).slice(1, -1), '--', path.join(CONFIG, 'projects')])
-      return out.split('\n').map(f => path.basename(f, '.jsonl')).filter(x => UUID.test(x))
+      return [...out.split('\n').map(f => path.basename(f, '.jsonl')).filter(x => UUID.test(x)), ...await agents.search(q)]
     },
     // The project you chose for a chat. null: Pocket finds it again.
     async project({ id, name }) { if (name == null) delete saved.project[need(id)]; else saved.project[need(id)] = String(name).trim().slice(0, 60); save(); pushList() },
@@ -361,13 +369,13 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
       if (n && n !== p) look.name = n; if (Number.isInteger(hue) && hue >= -1 && hue < 360) look.hue = hue
       if (Object.keys(look).length) saved.look[p] = look; else delete saved.look[p]; save(); pushList()
     },
-    async archive({ id, on }) { on ? await archiveSession(need(id)) : await unarchiveSession(need(id)); pushList() },
+    async archive({ id, on }) { if (agents.has(id)) return agents.archive(id, on); on ? await archiveSession(need(id)) : await unarchiveSession(need(id)); pushList() },
     async unread({ id, on }) { if (on) saved.unread[need(id)] = 1; else delete saved.unread[id]; save(); pushList() },
     async remove({ id }) {
       if (openElsewhere().has(need(id))) throw new Error('This chat is open in another program. Close it there first.')
       const l = lives.get(id); if (l?.busy) throw new Error('Claude is still working in this chat. Stop it first.')
       if (saved.share[id]) { try { await drop(saved.share[id].slug) } catch (e) { throw new Error('Its shared page could not be removed, so the chat was kept. ' + e.message) } delete saved.share[id]; save() }
-      l?.close(); await deleteSession(id); delete saved.unread[id]; delete saved.marks[id]; delete saved.project[id]; save(); pushList()
+      l?.close(); agents.has(id) ? await agents.remove(id) : await deleteSession(id); delete saved.unread[id]; delete saved.marks[id]; delete saved.project[id]; save(); pushList()
     },
     async marks({ id, add, del }) {
       const m = saved.marks[need(id)] || []

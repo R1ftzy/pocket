@@ -13,6 +13,8 @@ import { serveFont } from './gfont.mjs'
 import { makeRpc, download, saved, save, receive } from './extras.mjs'
 import { terms } from './term.mjs'
 import { projects } from './projects.mjs'
+import { makeAgents, which } from './agents/index.mjs'
+import { makeGate } from './gate.mjs'
 import { query, listSessions, getSessionInfo, getSessionMessages, renameSession } from '@anthropic-ai/claude-agent-sdk'
 
 const PORT = Number(process.env.PORT || 8123)
@@ -43,6 +45,7 @@ const FILES = {
   '/xterm.css': [nm('@xterm/xterm/css/xterm.css'), 'text/css; charset=utf-8'],
   '/katex.js': [nm('katex/dist/katex.mjs'), 'text/javascript; charset=utf-8'],
   '/hljs.js': [nm('@highlightjs/cdn-assets/es/highlight.min.js'), 'text/javascript; charset=utf-8'],
+  '/agents.js': [path.join(HERE, 'public/agents.js'), 'text/javascript; charset=utf-8'],
   '/sw.js': [path.join(HERE, 'public/sw.js'), 'text/javascript; charset=utf-8'],
   '/manifest.json': [path.join(HERE, 'public/manifest.json'), 'application/manifest+json'],
   '/badge.png': [path.join(HERE, 'public/badge.png'), 'image/png'],
@@ -58,7 +61,7 @@ const CSP = `default-src 'none'; script-src 'self' 'sha256-${createHash('sha256'
 const TERM_CSP = CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")
 // Each release gets its own script addresses, so an old cached script can never run with a new page.
 // Worked out again whenever one of the files changes, so an update of the page needs no restart.
-const PARTS = ['index.html', 'app.js', 'more.js', 'share.js', 'app.css', 'theme.js', 'term.html', 'term.js'].map(f => path.join(HERE, 'public', f)); let verAt = '', ver = ''
+const PARTS = ['index.html', 'app.js', 'more.js', 'share.js', 'agents.js', 'app.css', 'theme.js', 'term.html', 'term.js'].map(f => path.join(HERE, 'public', f)); let verAt = '', ver = ''
 const version = () => { try { const at = PARTS.map(f => fs.statSync(f).mtimeMs).join(); if (at !== verAt) { ver = PARTS.reduce((h, f) => h.update(fs.readFileSync(f)), createHash('sha256').update(fs.readFileSync(import.meta.filename))).digest('hex').slice(0, 12); verAt = at } } catch {} return ver }
 // Text goes out packed, once per version of a file. A browser that still has that version gets a short "unchanged".
 const packed = new Map()
@@ -69,7 +72,7 @@ function reply(req, res, body, head) {
   const send = z => { res.writeHead(200, { ...head, 'content-encoding': 'gzip' }).end(z) }, had = packed.get(tag); if (had) return send(had)
   zlib.gzip(raw, { level: 8 }, (e, z) => { if (e) { res.writeHead(200, head).end(raw); return } if (packed.size > 60) packed.clear(); packed.set(tag, z); send(z) })
 }
-const server = http.createServer((req, res) => {
+const serve = (req, res) => {
   if (req.method === 'GET' && (req.url.startsWith('/gfont.css?') || req.url.startsWith('/gfont/'))) return void serveFont(req, res)
   if (req.method === 'GET' && req.url.startsWith('/dl/')) return void download(req, res).catch(e => { console.warn('download failed', e.message); res.destroy() })
   if (req.method === 'PUT' && req.url.startsWith('/up/')) return void receive(req, res).catch(e => { console.warn('upload failed', e.message); if (!res.headersSent) res.writeHead(500); res.end(e.message) })
@@ -78,13 +81,14 @@ const server = http.createServer((req, res) => {
   fs.readFile(f[0], (e, body) => {
     if (e) { res.writeHead(500).end(); return }
     // Every script of a release is asked for under the release's own address, so no cache on the way can mix two releases.
-    if (/public\/(app|more|term)\.js$/.test(f[0])) body = String(body).replace(/'(\.\/)?(more\.js|share\.js|term\.html)'/g, `'$1$2?v=${version()}'`)
+    if (/public\/(app|more|term)\.js$/.test(f[0])) body = String(body).replace(/'(\.\/)?(more\.js|share\.js|agents\.js|term\.html)'/g, `'$1$2?v=${version()}'`)
     const page = f[0].endsWith('.html'); if (page) body = String(body).replace('/*slash*/', SLASH).replace(/(src|href)="(app\.js|app\.css|theme\.js|term\.js)"/g, `$1="$2?v=${version()}"`)
     // An address with this release's number never changes what it means, so it can be kept.
     const mine = !page && new URL(req.url, 'http://x').searchParams.get('v') === version()
     reply(req, res, body, { 'content-type': f[1], 'cache-control': page ? 'no-store' : f[1] === 'font/woff2' ? 'private, max-age=2592000' : mine ? 'private, max-age=2592000, immutable' : 'private, no-cache', 'content-security-policy': f[0].endsWith('term.html') ? TERM_CSP : CSP, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' })
   })
-})
+}
+const server = http.createServer(serve)
 
 // ---------- transcript -> small display items ----------
 const cut = (s, n) => s.length > n ? s.slice(0, n) + `\n… ${s.length - n} more characters` : s
@@ -133,7 +137,8 @@ function rawItems(m) {
   }
   return out
 }
-const history = async id => (await getSessionMessages(id)).flatMap(toItems)
+const history = async id => agents.has(id) ? agents.history(id) : (await getSessionMessages(id)).flatMap(toItems)
+const chatInfo = async id => agents.has(id) ? agents.info(id) : getSessionInfo(id)
 
 // ---------- sessions open in another program (VS Code, a terminal) ----------
 function openElsewhere() {
@@ -233,7 +238,7 @@ const plain = s => String(s || '').replace(/```[\s\S]*?(```|$)/g, ' ').replace(/
   .replace(/^\s*(#{1,6}|>|[-*+]|\d+\.)\s+/gm, '').replace(/^\s*[-*_]{3,}\s*$/gm, ' ').replace(/(\*\*|__|~~|`)/g, '').replace(/(^|\s)[*_](\S[^*_\n]*)[*_](?=\W|$)/g, '$1$2')
 async function notify(kinds, id, body, fallback) {
   if (!kinds.every(push.wants) || attended(id)) return
-  const info = await getSessionInfo(id).catch(() => null)
+  const info = await chatInfo(id).catch(() => null)
   await push.notify(kinds, { id, kind: kinds.includes('ask') ? 'ask' : 'done', at: Date.now(), title: clip(info?.customTitle || info?.summary || fallback || 'Claude Code', 60), body: clip(body, 160) })
 }
 const askText = (name, i) => name === 'AskUserQuestion' ? i.questions?.[0]?.question || 'Claude has a question' : name === 'ExitPlanMode' ? 'The plan is ready for you to review'
@@ -270,11 +275,16 @@ function diskJobs(id, running) {
 }
 
 class Live {
-  constructor({ id, cwd, mode, model, effort, fast, think, items = [], resume, fork }) {
+  constructor({ id, cwd, mode, model, effort, fast, think, items = [], ...rest }) {
     this.effort = effort || ''; this.think = think !== false; this.taskList = []; this.jobs = new Map(); this.keepUntil = 0; this.crons = 0; this.percent = null; this.fast = !!fast; this.fastState = null; this.suggestion = ''
     this.id = id; this.cwd = cwd; this.mode = mode; this.model = model || ''
     this.items = items; this.partial = null; this.busy = false; this.tasks = 0
     this.asks = new Map(); this.inbox = []; this.wake = null; this.closed = false; this.touched = Date.now(); this.commands = []
+    this.start(rest)
+  }
+  // Agents other than Claude Code replace this; see agents/index.mjs.
+  start({ resume, fork }) {
+    const { id, cwd, mode, model, effort, fast, think } = this
     this.q = query({
       prompt: this.input(),
       options: {
@@ -422,6 +432,12 @@ class Live {
     }
     this.close()
   }
+  // An agent other than Claude Code is done with a message.
+  finished(stopped, error) {
+    const last = this.items.findLast(i => i.k === 'text' || i.k === 'user'), more = this.inbox.length > 0
+    this.setBusy(more); if (!watching(this.id)) { saved.unread[this.id] = 1; save() }
+    if (!stopped && !more) notify(['done'], this.id, error ? 'Stopped with an error: ' + plain(error) : (last?.k === 'text' && plain(last.text).trim()) || 'Finished', this.firstText()).catch(() => {})
+  }
   moved(id) {            // /clear and similar give the chat a new id
     const old = this.id
     lives.delete(old); this.emit({ t: 'moved', to: id })
@@ -443,13 +459,18 @@ setInterval(() => {
   for (const l of lives.values()) if (!l.needed && Date.now() - l.touched > IDLE_MS) l.close()
 }, 60e3).unref()
 
+const STATE = process.env.POCKET_STATE || path.join(HOME, '.local/state/pocket')
+const hasClaude = () => !!which(CLAUDE)
+const agents = makeAgents({ hasClaude, STATE, Live, cleanEnv, clients, pushList: () => pushList(), about: PICS, cut, slim })
+
 // ---------- websocket API ----------
 const project = projects({ HOME, CONFIG, file: path.join(process.env.POCKET_STATE || path.join(HOME, '.local/state/pocket'), 'projects.json'), changed: () => pushList() })
 async function sessionList() {
   const other = openElsewhere()
-  const rows = (await listSessions({ limit: 150 })).filter(s => s.cwd && !s.cwd.startsWith('/tmp/'))
+  const rows = (await listSessions({ limit: 150 }).catch(() => [])).filter(s => s.cwd && !s.cwd.startsWith('/tmp/'))
   const seen = new Set(rows.map(r => r.sessionId))
   const list = rows.map(s => ({ id: s.sessionId, title: cut(s.customTitle || s.summary || s.firstPrompt || 'Untitled', 120), cwd: s.cwd, at: s.lastModified, archived: !!s.archived }))
+  list.push(...agents.rows()); for (const r of agents.rows()) seen.add(r.id)
   for (const l of lives.values()) if (!seen.has(l.id)) list.unshift({ id: l.id, title: l.items.find(i => i.k === 'user')?.text.slice(0, 80) || 'New chat', cwd: l.cwd, at: l.touched })
   return list.map(s => {
     const l = lives.get(s.id), o = other.get(s.id)
@@ -467,12 +488,12 @@ async function snapshot(c, id, limit = 150) {
   const l = lives.get(id)
   const items = l ? l.items : await history(id)
   if (c.watch !== id) return
-  const info = l ? null : await getSessionInfo(id)
-  const o = openElsewhere().get(id), end = l ? null : tail(id)
+  const info = l ? null : await chatInfo(id)
+  const o = openElsewhere().get(id), end = l ? null : agents.has(id) ? { queued: 0, ...agents.last(id) } : tail(id)
   if (c.watch !== id) return
   c.limit = limit
   l?.flush()
-  c.tx({ t: 'open', id, cwd: l?.cwd || info?.cwd, items: items.slice(-limit), more: Math.max(0, items.length - limit), partial: l?.partial || null,
+  c.tx({ t: 'open', id, agent: agents.agentOf(id), cwd: l?.cwd || info?.cwd, items: items.slice(-limit), more: Math.max(0, items.length - limit), partial: l?.partial || null,
     asks: l ? [...l.asks.values()].map(a => a.ask) : [], commands: l?.commands || [], where: o?.where, jobs: l ? l.jobList() : diskJobs(id, !!o),
     state: l ? l.state() : { busy: !!o?.busy, live: false, queued: o?.busy ? end.queued : 0, last: { model: end.model, effort: end.effort, at: end.at } } })
 }
@@ -483,20 +504,24 @@ function checkDir(p) {
   return d
 }
 
-const rpc = makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, history, openElsewhere, pushList, probe })
+const rpc = makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, history, openElsewhere, pushList, probe, agents, chatInfo, gate: () => gate })
+// What works in chats of agents other than Claude Code.
+const SHARED = new Set(['read', 'changes', 'find', 'export', 'share', 'sharePut', 'shareEnd', 'project', 'archive', 'unread', 'remove', 'marks', 'tasks'])
 const api = {
   async rpc(c, m) {
     if (!Object.hasOwn(rpc, m.do)) return c.tx({ t: 're', r: m.r, error: 'Unknown request' })
+    const other = agents.has(m.a?.id) ? m.a.id : agents.has(m.a?.chat) ? m.a.chat : null
+    if (other && !SHARED.has(m.do)) return c.tx({ t: 're', r: m.r, error: `This does not work in ${agents.name(other)} chats` })
     try { c.tx({ t: 're', r: m.r, data: await rpc[m.do](m.a || {}) ?? null }) } catch (e) { c.tx({ t: 're', r: m.r, error: e.message }) }
   },
   async oops(c, m) { console.warn('page error:', String(m.text).slice(0, 600)) },
-  async list(c) { c.tx({ t: 'version', v: version() }); c.tx({ t: 'list', list: await sessionList() }); if (models) c.tx({ t: 'models', models }); c.tx({ t: 'vscode', vscode, at: vscodeAt }); c.tx({ t: 'key', key: push.publicKey }) },
+  async list(c) { c.tx({ t: 'version', v: version() }); c.tx({ t: 'list', list: await sessionList() }); if (models) c.tx({ t: 'models', models }); c.tx({ t: 'vscode', vscode, at: vscodeAt }); c.tx({ t: 'key', key: push.publicKey }); c.tx({ t: 'agents', agents: agents.view(), claude: hasClaude() }); agents.look().catch(() => {}) },
   async vis(c, m) {
     c.visible = !!m.on; c.here = m.here !== false; if (!c.visible) return
     if (c.behind) { c.behind = false; const l = lives.get(c.watch); if (l) { l.flush(); c.tx({ t: 'partial', id: l.id, partial: l.partial || null }) } }
     if (c.oldList) { c.oldList = false; c.tx({ t: 'list', list: await sessionList() }) }
   },
-  async subscribe(c, m) { push.subscribe(m.sub, m.prefs); if (m.test) await push.test(m.sub.endpoint); c.tx({ t: 'subscribed', test: !!m.test }) },
+  async subscribe(c, m) { push.subscribe(m.sub, m.prefs); gate.pushes(c.device, m.sub.endpoint); if (m.test) await push.test(m.sub.endpoint); c.tx({ t: 'subscribed', test: !!m.test }) },
   async unsubscribe(c, m) { push.unsubscribe(String(m.endpoint)) },
   async open(c, m) { if (!UUID.test(m.id)) throw new Error('Bad chat id'); c.watch = m.id; c.stamp = null; c.jobs = null; if (saved.unread[m.id]) { delete saved.unread[m.id]; save(); pushList() } await snapshot(c, m.id, Math.min(m.limit || 150, 5000)) },
   async leave(c) { c.watch = null },
@@ -509,7 +534,11 @@ const api = {
     let l = m.id && lives.get(m.id)
     if (!l) {
       if (m.id && !UUID.test(m.id)) throw new Error('Bad chat id')
-      if (m.id) {
+      if (agents.has(m.id) || !m.id && m.agent && m.agent !== 'claude') {
+        const old = m.id ? agents.info(m.id) : null
+        const made = await (starting.get(m.id) || (() => { const p = agents.start({ id: m.id || randomUUID(), agent: old?.agent || String(m.agent), cwd: checkDir(old?.cwd || m.cwd), ...pick, effort: typeof m.effort === 'string' ? m.effort.slice(0, 40) : '', saved: !!old }).then(x => { lives.set(x.id, x); return x }).finally(() => starting.delete(m.id)); if (m.id) starting.set(m.id, p); return p })())
+        l = made
+      } else if (m.id) {
         const other = openElsewhere().get(m.id)
         if (other && !m.fork && (!m.force || other.busy)) { c.tx({ t: 'conflict', id: m.id, ...other }); return }
         const info = await getSessionInfo(m.id)
@@ -530,8 +559,8 @@ const api = {
     const l = lives.get(m.id); if (!l || !MODES.includes(m.mode)) return
     try { const r = await l.q.setPermissionMode(m.mode); l.mode = r?.mode || m.mode } finally { l.emit({ t: 'state', ...l.state() }) }
   },
-  async tune(c, m) { await lives.get(m.id)?.tune({ model: String(m.model || ''), effort: EFFORTS.includes(m.effort) ? m.effort : '', fast: m.fast === true, think: m.think !== false }) },
-  async rename(c, m) { const t = String(m.title || '').trim().slice(0, 120); if (t && UUID.test(m.id)) { await renameSession(m.id, t); pushList() } },
+  async tune(c, m) { await lives.get(m.id)?.tune({ model: String(m.model || ''), effort: EFFORTS.includes(m.effort) || agents.has(m.id) && typeof m.effort === 'string' ? m.effort.slice(0, 40) : '', fast: m.fast === true, think: m.think !== false }) },
+  async rename(c, m) { const t = String(m.title || '').trim().slice(0, 120); if (t && agents.has(m.id)) agents.rename(m.id, t); else if (t && UUID.test(m.id)) { await renameSession(m.id, t); pushList() } },
 }
 
 // Only Pocket's own page may connect; otherwise any site open in a browser could drive the box. A browser on this machine can be led
@@ -549,13 +578,18 @@ function sameOrigin(req) {
     return true
   } catch { return false }
 }
+const starting = new Map()          // chats of other agents that are being opened: a second tap must not open them twice
 const wss = new WebSocketServer({ noServer: true, maxPayload: 40 << 20, perMessageDeflate: { threshold: 2048, serverNoContextTakeover: true, clientNoContextTakeover: true, concurrencyLimit: 4, zlibDeflateOptions: { level: 4 } } })
 server.on('upgrade', (req, sock, head) => {
   if (!sameOrigin(req)) { console.warn('refused websocket from origin', req.headers.origin); sock.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return }
+  connected(req, sock, head)
+})
+// device: the paired device this connection belongs to, when it came through the gate.
+function connected(req, sock, head, device) {
   const tty = req.url.match(/^\/tty\/([\w-]+)/)
-  if (tty) { const t = terms.get(tty[1]); return wss.handleUpgrade(req, sock, head, ws => { if (!t) { ws.send(JSON.stringify({ over: 'This terminal has ended' })); return ws.close() } ws.alive = true; ws.on('pong', () => { ws.alive = true }); t.join(ws) }) }
+  if (tty) { const t = terms.get(tty[1]); return wss.handleUpgrade(req, sock, head, ws => { gate.holds(device, ws); if (!t) { ws.send(JSON.stringify({ over: 'This terminal has ended' })); return ws.close() } ws.alive = true; ws.on('pong', () => { ws.alive = true }); t.join(ws) }) }
   wss.handleUpgrade(req, sock, head, ws => {
-    const c = { ws, watch: null, alive: true, tx: m => ws.readyState === 1 && ws.send(JSON.stringify(m)) }
+    gate.holds(device, ws); const c = { ws, device, watch: null, alive: true, tx: m => ws.readyState === 1 && ws.send(JSON.stringify(m)) }
     clients.add(c)
     ws.on('pong', () => { c.alive = true })
     ws.on('close', () => clients.delete(c))
@@ -568,7 +602,8 @@ server.on('upgrade', (req, sock, head) => {
       try { await api[m.t](c, m) } catch (e) { c.tx({ t: 'error', text: e.message, n: m.n }) }
     })
   })
-})
+}
+const gate = makeGate({ STATE, HERE, serve, connected, reply, SLASH, main: PORT, port: process.env.POCKET_GATE_PORT })
 // Every signal wakes the phone's radio, so one that is not looked at is asked only every ten minutes.
 let beats = 0; setInterval(() => { const rare = ++beats % 20 === 0; for (const c of clients) if (c.visible !== false || rare) { if (!c.alive) c.ws.terminate(); c.alive = false; c.ws.ping?.() } for (const t of terms.values()) for (const w of t.clients) if (!w.asleep || rare) { if (!w.alive) w.terminate(); w.alive = false; w.ping?.() } }, 30e3).unref()
 
@@ -587,7 +622,7 @@ setInterval(async () => {
     if (targets.length) {
       const other = openElsewhere()
       for (const c of targets) {
-        const id = c.watch, info = await getSessionInfo(id)
+        const id = c.watch; if (agents.has(id)) continue; const info = await getSessionInfo(id)
         const stamp = `${info?.lastModified}:${info?.fileSize}:${other.get(id)?.busy}:${other.get(id)?.where}`
         if (c.stamp && c.stamp !== stamp) await snapshot(c, id, c.limit)
         c.stamp = stamp
@@ -606,6 +641,6 @@ process.on('SIGUSR2', () => {
   const look = () => { if ([...lives.values()].some(l => l.needed) || [...terms.values()].some(t => t.busy)) return; clearInterval(draining); console.log('no chat is running; restarting'); process.kill(process.pid, 'SIGTERM') }
   draining = setInterval(look, 1000); look()
 })
-for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { for (const l of [...lives.values()]) l.close(); setTimeout(() => process.exit(0), 300) })
+for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => { for (const l of [...lives.values()]) l.close(); gate.close(); setTimeout(() => process.exit(0), 300) })
 server.on('error', e => { console.error(e.message); process.exit(1) })
-server.listen(PORT, '127.0.0.1', () => console.log(`Pocket on http://127.0.0.1:${PORT}`))
+server.listen(PORT, '127.0.0.1', () => { console.log(`Pocket on http://127.0.0.1:${PORT}`); gate.resume() })

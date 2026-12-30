@@ -1,0 +1,5 @@
+#!/bin/sh
+# A stand-in for cloudflared: it says what the real one says and opens nothing.
+echo "2026-01-01T00:00:00Z INF |  https://quiet-test-name.trycloudflare.com  |" >&2
+echo "2026-01-01T00:00:00Z INF Registered tunnel connection connIndex=0" >&2
+exec sleep 600

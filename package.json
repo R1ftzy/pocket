@@ -2,10 +2,11 @@
   "name": "pocket",
   "version": "1.0.0",
   "private": true,
-  "description": "A phone-friendly web front end for Claude Code on your own machine",
+  "description": "A phone-friendly web front end for coding agents on your own machine",
   "main": "server.mjs",
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -23,7 +24,12 @@
     "dompurify": "^3.5.2",
     "katex": "^0.19.1",
     "marked": "^18.4.2",
+    "qrcode-generator": "^2.0.4",
     "web-push": "^4.0.0",
     "ws": "^8.23.4"
+  },
+  "type": "module",
+  "bin": {
+    "pocket": "cli.mjs"
   }
 }

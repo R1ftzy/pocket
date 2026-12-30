@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="light dark">
+<title>Pair with Pocket</title>
+<link rel="manifest" href="manifest.json"><link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="pair.css">
+</head>
+<body>
+<main>
+  <img src="icon.png" alt="" width="64" height="64">
+  <h1>Pair this device</h1>
+  <p>A paired device can do anything your user can do on the machine. Pair only your own.</p>
+  <form id="f">
+    <label id="cl">Code<input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" maxlength="20"></label>
+    <label>Name of this device<input id="name" maxlength="40" autocomplete="off"></label>
+    <button id="go">Pair</button>
+  </form>
+  <p id="say" role="alert"></p>
+  <small>For a code: open Pocket on a device that has it, then Settings, Devices. Or run <code>pocket pair</code> on the machine.</small>
+</main>
+<script src="pair.js"></script>
+</body>
+</html>

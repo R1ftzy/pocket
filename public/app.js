@@ -2,6 +2,7 @@ import { marked } from './marked.js'
 import DOMPurify from './purify.js'
 import hljs from './hljs.js'
 import more from './more.js'
+import agentPages from './agents.js'
 
 // The live reply and the working line move into the last turn, so they keep working when they are off the page for a moment.
 let M = null
@@ -49,6 +50,18 @@ const MODES = { default: ['Ask first', 'Claude asks before edits and commands'],
 
 let ws, up = false, list = [], models = withOld(store.get('models', [])), id = null, cwd = store.get('cwd', '~'), st = {}, commands = [], asks = [], where = null
 let mode = store.get('mode', 'default'), model = store.get('model', ''), effort = store.get('effort', ''), fast = store.get('fast', false), think = store.get('think', true), marks = [], files = [], showOld = false, inText = null, pics = [], tools = new Map(), partial = null, liveEl = null, loaded = 0, pending = null, n = 0, stick = true, title = ''
+
+// ---------- agents other than Claude Code ----------
+// agent: whose chat this is. The choices for each agent are kept apart, because their models and modes have other names.
+let agents = store.get('agents', []), hasClaude = true, agent = 'claude'
+const A = () => agent === 'claude' ? null : agents.find(a => a.id === agent) || { id: agent, name: agent, modes: [], models: [] }
+const who = () => A()?.name || 'Claude', agentName = k => agents.find(a => a.id === k)?.name || k
+const modes = () => A() ? Object.fromEntries(A().modes.map(m => [m.id, [m.name, m.say]])) : MODES
+const mods = () => { const a = A(); return a ? [{ value: 'default', name: 'Default', description: '', efforts: (a.models.find(m => m.def) || a.models[0])?.efforts || [] }, ...a.models] : models }
+const keepPick = () => store.set('pick.' + agent, { mode: mode === 'bypassPermissions' ? 'default' : mode, model, effort })
+// The agent for new chats: the one you chose, if it is still here.
+const newAgent = () => { const k = store.get('agent', 'claude'); return k !== 'claude' && agents.some(a => a.id === k) ? k : !hasClaude && agents.length ? agents[0].id : 'claude' }
+const agentSheet = () => AG.choose([...(hasClaude ? [{ id: 'claude', name: 'Claude Code' }] : []), ...agents], agent, k => { store.set('agent', k); if (!id) newChat(false) })
 
 // ---------- connection ----------
 const tx = m => { if (ws?.readyState === 1) { ws.send(JSON.stringify(m)); return true } return false }
@@ -105,12 +118,14 @@ const on = {
   list(m) { list = m.list; store.set('homeList', [...list].filter(s => !s.archived).sort((a, b) => b.at - a.at).slice(0, 12).map(s => ({ ...s, asks: 0, busy: false, jobs: 0, where: undefined }))); const r = list.find(x => x.id === id); if (r) { title = r.title; where = r.where } drawList(); drawHome(); homeUsage(); paint() },
   models(m) { models = withOld(m.models); store.set('models', models); matchVs(); paint() },
   vscode(m) { vs = m.vscode; vsAt = m.at; matchVs(); paint() },
+  agents(m) { const was = newAgent(); agents = m.agents; hasClaude = m.claude; store.set('agents', agents); if (!id && was !== newAgent() && !$('text').value) newChat(false); else { drawList(); if (!id) hello(); paint() } },
   open(m) {
     if (pending && !id) { id = m.id; history.replaceState({ chat: 1 }, '', '#' + id) }
     else if (m.id !== id && !pending) return
     else if (m.id !== id) { id = m.id; history.replaceState({ chat: 1 }, '', '#' + id) }
     const keep = $('scroll').scrollHeight - $('scroll').scrollTop, was = stick
-    cwd = m.cwd || cwd; st = m.state; where = m.where; take(m.state); matchVs(); if (m.commands.length) commands = m.commands; else probe(); asks = m.asks; where = m.where; partial = null; liveEl = null
+    if ((m.agent || 'claude') !== agent) { agent = m.agent || 'claude'; picks() }
+    cwd = m.cwd || cwd; st = m.state; if (A() && !st.live && st.last) { model = st.last.model; effort = st.last.effort } where = m.where; take(m.state); matchVs(); if (m.commands.length) commands = m.commands; else probe(); asks = m.asks; where = m.where; partial = null; liveEl = null
     jobs = m.jobs || []; pinNew = false; loaded = m.items.length; tools.clear(); $('log').replaceChildren(); $('live').replaceChildren(); tail()
     if (m.more) $('log').append(el('button', { className: 'more', textContent: `Show earlier (${m.more})`, onclick: () => { stick = false; tx({ t: 'open', id, limit: loaded + 300 }) } }))
     quietAdd = true; try { add(m.items) } finally { quietAdd = false; pinNew = true } drawJobs()
@@ -140,9 +155,9 @@ const on = {
   error(m) { if (pending && pending.n === m.n) failSend(m.text); else toast(m.text) },
 }
 const take = s => { if (s.live) { mode = s.mode; model = s.model; effort = s.effort; fast = s.fast; think = s.think } }
-const picks = () => { mode = store.get('mode', 'default'); model = store.get('model', ''); effort = store.get('effort', ''); fast = store.get('fast', false); think = store.get('think', true) }
+const picks = () => { if (A()) { const p = store.get('pick.' + agent, {}); mode = p.mode || 'default'; model = p.model || ''; effort = p.effort || ''; fast = false; think = true; return } mode = store.get('mode', 'default'); model = store.get('model', ''); effort = store.get('effort', ''); fast = store.get('fast', false); think = store.get('think', true) }
 let cmdErr = ''
-async function probe() { const c = cwd; cmdErr = ''; try { const r = await req('probe', { cwd: c }); if (c === cwd && !(st.live && commands.length)) commands = r } catch (e) { if (c === cwd) cmdErr = e.message; if (c === cwd && /^No such folder/.test(e.message) && c !== '~') { toast(`${short(c)} is gone, so new chats start in your home folder`); cwd = '~'; store.set('cwd', '~'); if (!id) hello(); paint(); return probe() } } if (c === cwd) { drawCmds(); menuDraw?.() } }
+async function probe() { const c = cwd; cmdErr = ''; if (A()) { commands = []; drawCmds(); if (!id || !A().models.length) req('probe', { cwd: c, agent }).catch(e => { cmdErr = e.message; if (!id) toast(e.message) }); return } try { const r = await req('probe', { cwd: c }); if (c === cwd && !(st.live && commands.length)) commands = r } catch (e) { if (c === cwd) cmdErr = e.message; if (c === cwd && /^No such folder/.test(e.message) && c !== '~') { toast(`${short(c)} is gone, so new chats start in your home folder`); cwd = '~'; store.set('cwd', '~'); if (!id) hello(); paint(); return probe() } } if (c === cwd) { drawCmds(); menuDraw?.() } }
 const failSend = t => { pending = null; paint(); toast(t) }
 // Popovers sit in the browser's top layer, so a message also shows over Settings and other panels. Opened again each time to be the topmost.
 const onTop = n => { try { if (n.matches(':popover-open')) n.hidePopover(); n.showPopover() } catch {} }
@@ -336,7 +351,7 @@ addEventListener('appinstalled', () => { askInstall = null; store.set('pinned', 
 function hello() {
   const h = new Date().getHours()
   $('log').replaceChildren(el('div', { className: 'hello' }, el('div', { className: 'hi' }, clawd('stand'), el('h1', { textContent: h < 5 ? 'Up late?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening' })),
-    el('button', { className: 'where', onclick: pickFolder }, el('small', { textContent: 'New chats start in' }), short(cwd)), el('div', { id: 'homeIn' })))
+    el('button', { className: 'where', onclick: pickFolder }, el('small', { textContent: 'New chats start in' }), short(cwd)), agents.length ? el('button', { className: 'where', onclick: agentSheet }, el('small', { textContent: 'With' }), A() ? who() : 'Claude Code') : null, el('div', { id: 'homeIn' })))
   $('live').replaceChildren(); tail(); drawHome(); stick = false; $('scroll').scrollTop = 0; homeUsage()
 }
 const idOf = (id, ...a) => { const n = el(...a); n.dataset.id = id; return n }
@@ -345,7 +360,7 @@ function drawHome() {
   const all = (list.length ? list : store.get('homeList', [])).filter(s => !s.archived).sort((a, b) => b.at - a.at)
   const need = all.filter(s => s.asks), busy = all.filter(s => (s.busy || s.jobs) && !s.asks), rest = all.filter(s => !s.asks && !s.busy && !s.jobs).slice(0, 6)
   const row = s => { const k = s.asks ? 'ask' : s.busy || s.jobs ? 'busy' : s.unread ? 'new1' : '', d = k === 'ask' ? clawd('wave') : k === 'busy' ? clawd('type') : k && el('span', { className: 'st ' + k })
-    return idOf(s.id, 'button', { className: 'hrow', onclick: () => openChat(s.id) }, d || null, el('span', { className: 'ht' }, el('b', { textContent: s.title }), el('small', { textContent: [s.asks ? 'Waiting for you' : s.busy ? 'Working' : s.unread && !s.jobs ? 'New reply' : '', s.jobs ? `${s.jobs} task${s.jobs > 1 ? 's' : ''} running` : '', short(s.cwd), s.where ? `in ${s.where}` : ''].filter(Boolean).join(' · ') })), el('time', { textContent: ago(s.at) })) }
+    return idOf(s.id, 'button', { className: 'hrow', onclick: () => openChat(s.id) }, d || null, el('span', { className: 'ht' }, el('b', { textContent: s.title }), el('small', { textContent: [s.asks ? 'Waiting for you' : s.busy ? 'Working' : s.unread && !s.jobs ? 'New reply' : '', s.jobs ? `${s.jobs} task${s.jobs > 1 ? 's' : ''} running` : '', s.agent ? agentName(s.agent) : '', short(s.cwd), s.where ? `in ${s.where}` : ''].filter(Boolean).join(' · ') })), el('time', { textContent: ago(s.at) })) }
   const sec = (t, kids, cls = '') => kids.length ? el('section', { className: 'hsec ' + cls }, el('h3', { textContent: t }), el('div', { className: 'hcard' }, ...kids)) : null
   const dirs = [...new Set(all.map(s => s.cwd))].slice(0, 6).map(d => el('button', { className: 'hrow', onclick: () => { cwd = d; store.set('cwd', short(d)); commands = []; probe(); hello(); paint(); if (matchMedia('(hover:hover) and (pointer:fine)').matches) T.focus() } }, icon('M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'), el('span', { className: 'ht' }, el('b', { textContent: short(d).split('/').pop() || '/' }), el('small', { textContent: short(d) })), short(d) === short(cwd) ? el('em', { textContent: 'Selected' }) : null))
   const u = store.get('usage', null), lim = (u?.limits || []).map(l => el('div', { className: 'hlim' }, el('div', {}, el('span', { textContent: l.name }), el('b', { textContent: Math.round(l.percent) + '%' })), bar(l.percent), l.resets ? el('small', { textContent: 'Resets ' + clock(l.resets) }) : null))
@@ -378,7 +393,7 @@ function permission(a) {
   const c = el('section', { className: 'card' }, el('h2', { textContent: plan ? 'Start on this plan?' : a.title || `Allow ${label(a.name, i)[0] === 'Command' ? 'this command' : a.name}?` }))
   const why = a.description || i.description || a.reason; if (why && !plan) c.append(el('p', { textContent: why }))
   c.append(detail(a.name, i))
-  const note = el('input', { type: 'text', placeholder: 'Tell Claude what to do instead', hidden: true })
+  const note = el('input', { type: 'text', placeholder: `Tell ${who()} what to do instead`, hidden: true })
   const no = btn('sec', plan ? 'Keep planning' : 'Deny', () => { if (note.hidden) { note.hidden = false; note.focus(); no.textContent = 'Send' ; foot() } else reply(a, { allow: false, message: note.value.trim() ? `The user declined and said: ${note.value.trim()}` : '' }) })
   note.onkeydown = e => { if (e.key === 'Enter') no.click() }
   c.append(note, el('div', { className: 'btns' }, no, a.always && !plan ? btn('sec', 'Always allow', () => reply(a, { allow: true, always: true })) : null, btn('pri', plan ? 'Start' : 'Allow', () => reply(a, { allow: true }))))
@@ -429,7 +444,7 @@ function moved(draw) {
   }
 }
 function row(s, small, plain) {
-  const b = el('button', { className: 'row1' + (s.unread ? ' un' : ''), onclick: () => { side(false); openChat(s.id) } }, el('div', { className: 't' }, el('span', { textContent: s.title }), !plain && (s.asks || s.busy || s.jobs || s.unread) ? el('i', { textContent: s.asks ? 'Waiting' : s.busy || s.jobs ? 'Working' : 'New' }) : null), el('small', { textContent: small + (s.where ? ` · open in ${s.where}` : '') }))
+  const b = el('button', { className: 'row1' + (s.unread ? ' un' : ''), onclick: () => { side(false); openChat(s.id) } }, el('div', { className: 't' }, el('span', { textContent: s.title }), !plain && (s.asks || s.busy || s.jobs || s.unread) ? el('i', { textContent: s.asks ? 'Waiting' : s.busy || s.jobs ? 'Working' : 'New' }) : null), el('small', { textContent: (s.agent ? agentName(s.agent) + ' · ' : '') + small + (s.where ? ` · open in ${s.where}` : '') }))
   if (s.id === id) b.setAttribute('aria-current', 'true')
   const dots = el('button', { className: 'ic', onclick: () => chatSheet(s) }, icon('M5 12h.01M12 12h.01M19 12h.01')); dots.setAttribute('aria-label', 'Options for ' + s.title)
   return idOf(s.id, 'div', { className: 'r' }, b, dots)
@@ -512,14 +527,14 @@ $('menu').onclick = () => roomy.matches ? fold(false) : side(true); $('scrim').o
 function reset() { jobs = []; drawJobs();  shownChat = null; picked = false;  store.set('draft.' + (id || 'new'), $('text').value); asks = []; commands = []; tools.clear(); partial = null; st = {}; where = null; loaded = 0; stick = true; pics = []; files = []; marks = []; $('cards').replaceChildren(); $('live').replaceChildren(); drawPics() }
 function openChat(to, push = true) {
   M?.chat()
-  reset(); id = to; title = list.find(x => x.id === to)?.title || ''; picks(); clearNotes()
+  reset(); id = to; title = list.find(x => x.id === to)?.title || ''; agent = list.find(x => x.id === to)?.agent || 'claude'; picks(); clearNotes()
   $('log').replaceChildren(el('div', { className: 'note', textContent: 'Loading…' })); tail()
   if (push) history.pushState({ chat: 1 }, '', '#' + to)
   $('text').value = store.get('draft.' + to, ''); grow(); tx({ t: 'open', id: to }); loadMarks(); drawList(); paint()
 }
 function newChat(push = true) {
   M?.chat()
-  reset(); id = null; title = ''; cwd = store.get('cwd', '~'); picks(); matchVs(); tx({ t: 'leave' }); probe(); side(false)
+  reset(); id = null; title = ''; cwd = store.get('cwd', '~'); agent = newAgent(); picks(); matchVs(); tx({ t: 'leave' }); probe(); side(false)
   if (push && location.hash) history.pushState({}, '', location.pathname)
   $('text').value = store.get('draft.new', ''); grow(); hello(); drawList(); paint()
 }
@@ -588,12 +603,12 @@ document.addEventListener('pointerdown', e => { if (panel === 'bar' && !$('box')
 addEventListener('keydown', e => { if (e.key === 'Escape' && panel === 'bar') { e.stopPropagation(); e.preventDefault(); close(); T.focus() } }, true)
 const shut = () => Object.assign(btn('sec', 'Close', close), { shut: true })
 const opt = (t, d, sel, f) => { const b = el('button', { className: 'opt', onclick: () => { close(); f() } }, t, d ? el('small', { textContent: d }) : null); b.setAttribute('aria-pressed', sel); return b }
-const modeSheet = () => sheet('Permissions', ...Object.entries(MODES).map(([k, [t, d]]) => opt(t, d, k === mode, () => k === 'bypassPermissions' && mode !== k ? askBypass() : setMode(k))))
+const modeSheet = () => sheet('Permissions', ...Object.entries(modes()).map(([k, [t, d]]) => opt(t, d, k === mode, () => k === 'bypassPermissions' && mode !== k ? askBypass() : setMode(k))))
 $('mode').onclick = () => fromBar('mode', modeSheet)
-function setMode(k) { mode = k; if (k !== 'bypassPermissions') store.set('mode', k); if (st.live) tx({ t: 'mode', id, mode: k }); paint() }
-function askBypass() { sheet('Turn on Bypass?', el('p', { textContent: 'Claude will run any command and change any file on this box without asking, including deleting things or pushing code. Text in a web page or file could also trick it into doing harm. It stays on for this chat until you change it.' }), btn('sec danger', 'Turn on for this chat', () => { close(); setMode('bypassPermissions') }), btn('pri', 'Cancel', close)) }
+function setMode(k) { mode = k; if (A()) keepPick(); else if (k !== 'bypassPermissions') store.set('mode', k); if (st.live) tx({ t: 'mode', id, mode: k }); paint() }
+function askBypass() { sheet('Turn on Bypass?', el('p', { textContent: who() + ' will run any command and change any file on this box without asking, including deleting things or pushing code. Text in a web page or file could also trick it into doing harm. It stays on for this chat until you change it.' }), btn('sec danger', 'Turn on for this chat', () => { close(); setMode('bypassPermissions') }), btn('pri', 'Cancel', close)) }
 const EFFORT = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
-const info = v => models.find(m => (m.value === 'default' ? '' : m.value) === v) || (v ? models.find(m => m.full === v && m.value !== 'default') : undefined)
+const info = v => mods().find(m => (m.value === 'default' ? '' : m.value) === v) || (v ? mods().find(m => m.full === v && m.value !== 'default') : undefined)
 // A readable name for a model that is not in the list: claude-opus-5-5 is Opus 5.5.
 const nice = m => { const x = String(m).match(/^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-|$)/); return x ? `${x[1][0].toUpperCase() + x[1].slice(1)} ${x[2]}${x[3] ? '.' + x[3] : ''}` : m }
 const toggle = (t, d, on, f, off) => { const b = el('button', { className: 'tog', disabled: !!off, onclick: () => f(!on) }, el('span', {}, t, d ? el('small', { textContent: d }) : null), el('i')); b.setAttribute('role', 'switch'); b.setAttribute('aria-checked', on); return b }
@@ -601,7 +616,7 @@ const keepOpen = (t, d, sel, f) => { const b = opt(t, d, sel, () => {}); b.oncli
 let picked = false
 function tune(ch, quiet) {
   const before = model
-  if ('model' in ch) { model = ch.model; if (!('effort' in ch) && matching()) effort = vsEffort(model) || effort }
+  if ('model' in ch) { model = ch.model; if (!('effort' in ch) && !A() && matching()) effort = vsEffort(model) || effort }
   if ('effort' in ch) effort = ch.effort
   if ('fast' in ch) fast = ch.fast
   const m = info(model)
@@ -610,11 +625,11 @@ function tune(ch, quiet) {
   if ('think' in ch) think = ch.think
   if (m && !m.thinkOff) think = true
   picked = true
-  if (!matching()) { store.set('model', model); store.set('effort', effort); store.set('fast', fast); store.set('think', think) }
+  if (A()) keepPick(); else if (!matching()) { store.set('model', model); store.set('effort', effort); store.set('fast', fast); store.set('think', think) }
   if (st.live) tx({ t: 'tune', id, model, effort, fast, think })
   paint(); if (panel && body().querySelector('.models') && (!quiet || before !== model)) modelSheet()
 }
-const SAY = { '': 'Claude Code decides', low: 'Quick and light', medium: 'Balanced', high: 'For hard problems', xhigh: 'Long and careful', max: 'Slowest, uses the most' }
+const SAY = { get '' () { return A() ? 'The agent decides' : 'Claude Code decides' }, low: 'Quick and light', medium: 'Balanced', high: 'For hard problems', xhigh: 'Long and careful', max: 'Slowest, uses the most' }
 // The effort slider. It follows the finger, then settles on the nearest step.
 function effortBar(m) {
   const all = m.efforts, n = all.length - 1, name = el('b'), say = el('small'), dots = all.map((_, i) => { const d = el('i', { className: 'dot' }); d.style.setProperty('--at', i / n); return d })
@@ -659,8 +674,8 @@ function wheel(l) {
 }
 // With the wheel both switches are always there, so the panel keeps its height from model to model.
 const modelPair = m => [toggle('Fast', '', !!m?.fast && fast, v => tune({ fast: v }), !m?.fast), toggle('Thinking', '', think, v => tune({ think: v }), !m?.thinkOff)]
-const modelOpts = m => M.isApp() ? modelPair(m) : [m?.fast ? toggle('Fast mode', fast && st.live && st.fastState === 'off' ? 'Requested, but Claude Code reports it is off for this chat' : 'Faster replies at a higher usage cost', fast, v => tune({ fast: v })) : null, m?.thinkOff ? toggle('Thinking', 'Claude thinks before it replies', think, v => tune({ think: v })) : null].filter(Boolean)
-const thinkPart = m => m?.efforts.length ? effortBar(m) : el('p', { className: 'hint think-none', textContent: 'This model has no effort setting.' })
+const modelOpts = m => A() ? [] : M.isApp() ? modelPair(m) : [m?.fast ? toggle('Fast mode', fast && st.live && st.fastState === 'off' ? 'Requested, but Claude Code reports it is off for this chat' : 'Faster replies at a higher usage cost', fast, v => tune({ fast: v })) : null, m?.thinkOff ? toggle('Thinking', 'Claude thinks before it replies', think, v => tune({ think: v })) : null].filter(Boolean)
+const thinkPart = m => m?.efforts.length > (A() ? 1 : 0) ? effortBar(m) : el('p', { className: 'hint think-none', textContent: 'This model has no effort setting.' })
 // With the wheel, the open panel stays as it is: only what depends on the model changes. A slider in your hand is never replaced.
 function modelPatch() {
   const b = panel && body(), w = b?.querySelector('.wheel'), old = b?.querySelector('.think-set,.think-none'), opts = b?.querySelector('.mopts'); if (!w || !old || !opts) return false
@@ -669,13 +684,15 @@ function modelPatch() {
 }
 function modelSheet() {
   if (M.isApp() && modelPatch()) return
+  if (A() && !A().models.length) return sheet('Model', el('p', { textContent: `${who()} tells its models once a chat with it has started. Until then it uses its own default.` }), shut())
+  const models = mods(), wheels = M.isApp() && !A()
   if (!models.length) { probe(); return sheet('Model', el('p', { textContent: 'Loading models… Try again in a moment.' }), shut()) }
   const open = panel && body().querySelector('.models'), top = open ? scroller().scrollTop : 0, was = open && body().querySelector('details')?.open, m = info(model)
   const row = x => { const v = x.value === 'default' ? '' : x.value, b = keepOpen(x.name, x.description, v === model, () => tune({ model: v })); if (x.full) b.append(el('em', { textContent: x.full })); return b }
-  const more = models.filter(x => x.value.startsWith('claude-')), d = el('details', { open: was ?? true }, el('summary', {}, el('span', { textContent: `Older models (${more.length})` })), ...more.map(row))
-  sheet('Model', thinkPart(m), M.isApp() ? wheel(models.filter(x => x.value !== 'default')) : null, el('div', { className: 'models' }, ...(M.isApp() ? [] : [...models.filter(x => !more.includes(x)).map(row), more.length ? d : null])),
+  const more = A() ? [] : models.filter(x => x.value.startsWith('claude-')), d = el('details', { open: was ?? true }, el('summary', {}, el('span', { textContent: `Older models (${more.length})` })), ...more.map(row))
+  sheet('Model', thinkPart(m), wheels ? wheel(models.filter(x => x.value !== 'default')) : null, el('div', { className: 'models' }, ...(wheels ? [] : [...models.filter(x => !more.includes(x)).map(row), more.length ? d : null])),
     el('div', { className: 'mopts' }, ...modelOpts(m)),
-    matching() && !M.isApp() ? el('p', { className: 'hint', textContent: 'Changes here apply to this chat. New chats use the model set in VS Code.' }) : null, done())
+    matching() && !A() && !M.isApp() ? el('p', { className: 'hint', textContent: 'Changes here apply to this chat. New chats use the model set in VS Code.' }) : null, done())
   scroller().scrollTop = top
 }
 $('model').onclick = () => fromBar('model', modelSheet)
@@ -687,7 +704,7 @@ const matching = () => store.get('follow', true)
 function known(v) { if (!v) return ''; if (info(v)) return v; const bare = v.replace(/\[1m\]$/, ''), m = models.find(x => x.value !== 'default' && x.full === v) || models.find(x => x.value === bare || x.value !== 'default' && x.full === bare); return m ? m.value : v }
 const vsEffort = v => { const full = info(v)?.full || v; return vs?.efforts[full] || vs?.effort || '' }
 function matchVs() {
-  if (!matching() || picked || st.live || !vs) return
+  if (A() || !matching() || picked || st.live || !vs) return
   const l = st.last, useLast = id && l?.model && !(where === 'VS Code' && vsAt > l.at)
   model = known(useLast ? l.model : vs.model); effort = useLast ? l.effort : vsEffort(model); fast = vs.fast; think = vs.think
 }
@@ -753,7 +770,7 @@ function alerts() {
       on ? line('Test', 'Sends one notification now', btn('mini', 'Send a test', () => setPush(true, true))) : null),
     card(toggle('Chats outside Pocket too', 'The same for VS Code and terminal chats', p.other, set('other'), !on))]
 }
-$('bell').onclick = () => settings('alerts')
+$('bell').onclick = () => settings('alerts'); $('devb').onclick = () => settings('devices')
 
 // ---------- settings, in the layout of r1ytm and r1e9 ----------
 const h3 = t => el('h3', { textContent: t })
@@ -945,6 +962,8 @@ const PAGES = [['quick', 'Quick settings', quickPage],
   ['alerts', 'Notifications', alerts],
   ['motion', 'Motion and battery', motionPage],
   ['connectors', 'Connectors', () => M.connectors()],
+  ['agents', 'Agents', () => AG.agents()],
+  ['devices', 'Devices', () => AG.devices()],
   ['action', 'Custom button', () => actionPage(), true]]   // true: not in the side list
 
 // ---------- settings on a phone, in the Modern design: a sheet ----------
@@ -1022,7 +1041,7 @@ const NOW = {
   look: ['Look', () => LOOK.palette().name],
   background: ['Background', () => [{ color: 'Colour', glows: 'Glows', image: 'Picture' }[part('bg', LOOK.BG).kind] || 'Plain', frosted() ? 'glass' : ''].filter(Boolean).join(', ')],
   text: ['Text and fonts', () => [store.get('fonts', {}).read?.name, nameOf(SZ, store.get('textSize', 'm'))].filter(Boolean).join(', ')],
-  chat: ['Chat and layout', () => ''], alerts: ['Notifications', () => nameOf(LEVELS, level())], motion: ['Motion and battery', () => ''], connectors: ['Connectors', () => ''],
+  chat: ['Chat and layout', () => ''], alerts: ['Notifications', () => nameOf(LEVELS, level())], motion: ['Motion and battery', () => ''], connectors: ['Connectors', () => ''], agents: ['Agents', () => ''], devices: ['Devices', () => ''],
 }
 // A tile that opens a page. mark: what stands for it, an icon or something of its own.
 function tile(k, cls, mark, name = NOW[k][0]) {
@@ -1342,7 +1361,7 @@ function drawCmds() {
 }
 $('slash').onclick = () => fromBar('menu', menu)
 $('sug').onclick = () => put(st.suggestion)
-function go(m) { if (pending) return; m.n = ++n; pending = { n, m }; if (!tx(m)) failSend('Not connected. Your message is still here.'); paint() }
+function go(m) { if (pending) return; m.n = ++n; if (m.t === 'send') m.agent = agent; pending = { n, m }; if (!tx(m)) failSend('Not connected. Your message is still here.'); paint() }
 $('send').onclick = () => {
   const text = [T.value.trim(), ...files.map(f => `@"${f.path}"`)].filter(Boolean).join('\n'); if (!text && !pics.length) return
   if (ear) deaf()
@@ -1434,7 +1453,7 @@ async function loadMarks() { const at = id; try { const r = await req('marks', {
 async function forkAt(uuid) { if (st.busy) return toast('Claude is still working. Stop it first, or wait.'); try { const n = await req('fork', { id, uuid }); openChat(n); toast('This is a copy. The original chat is unchanged.') } catch (e) { toast(e.message) } }
 function userSheet(i) {
   sheet('Your message', opt('Copy', '', false, () => copyText(i.text)), opt('Use this text again', 'Puts it in the message box', false, () => put(i.text)),
-    ...(i.u && id ? [opt('Rewind chat to here', 'Continues in a new chat that ends before this message', false, () => rewind(i, { chat: true })), opt('Rewind files to here', 'Undoes the edits Claude made after this message', false, () => rewind(i, { code: true })), opt('Rewind chat and files', '', false, () => rewind(i, { chat: true, code: true }))] : []), shut())
+    ...(i.u && id && !A() ? [opt('Rewind chat to here', 'Continues in a new chat that ends before this message', false, () => rewind(i, { chat: true })), opt('Rewind files to here', 'Undoes the edits Claude made after this message', false, () => rewind(i, { code: true })), opt('Rewind chat and files', '', false, () => rewind(i, { chat: true, code: true }))] : []), shut())
 }
 async function rewind(i, o) {
   const a = { id, uuid: i.u, ...o }
@@ -1458,16 +1477,20 @@ const busyToast = t => { toast(t); clearTimeout(tt) }
 const sect = t => el('h3', { textContent: t })
 let menuDraw = null
 // Everything the menu can do: section, name, what it does, the action, and whether it can be used now.
+// What only Claude Code can do is left out in chats of other agents.
+const ONLY = new Set(['Continue in the terminal', 'Rewind', 'Copy this chat', 'Side question', 'Tasks and agents', 'Output style', 'Context', 'Compact', 'Account and usage', 'Connectors', 'Instructions and memory', 'Permission rules and hooks'])
 function actions() {
-  const c = !!id; return [
-    ['Message', 'Add photos or files', 'Attach from this device', addSheet, 1], ['Message', 'Mention a file', 'Point Claude at a project file', mention, 1],
+  const c = !!id, all = [
+    ['Message', 'Add photos or files', 'Attach from this device', addSheet, 1], ['Message', 'Mention a file', `Point ${who()} at a project file`, mention, 1],
     ['Files', 'Browse files', '', () => openFiles(), 1], ['Files', 'Terminal', '', () => M.openTerm(), 1], ['Files', 'Continue in the terminal', 'Opens this chat in Claude Code’s own interface', () => M.newTerm({ chat: id }), c],
     ['Chat', 'New chat', 'Start in the same folder', () => { store.set('cwd', short(cwd)); newChat() }, 1], ['Chat', 'Rewind', 'Go back to an earlier message', rewindList, c], ['Chat', 'Copy this chat', 'Continue in a copy, keep the original', () => forkAt(), c],
-    ['Chat', 'Side question', 'Ask without adding to the chat', sideSheet, c], ['Chat', 'Find in this chat', '', findSheet, c], ['Chat', 'Files changed', 'Every edit Claude made in this chat', changesSheet, c], ['Chat', 'Bookmarks', '', marksSheet, c],
+    ['Chat', 'Side question', 'Ask without adding to the chat', sideSheet, c], ['Chat', 'Find in this chat', '', findSheet, c], ['Chat', 'Files changed', `Every edit ${who()} made in this chat`, changesSheet, c], ['Chat', 'Bookmarks', '', marksSheet, c],
     ['Chat', 'Tasks and agents', 'See, stop, or move work to the background', tasksSheet, c], ['Chat', 'Copy last reply', '', () => { const l = [...$('log').querySelectorAll('.acts button')].filter(b => b.mark).pop(); l ? copyText(l.mark) : toast('No reply yet') }, c], ['Chat', 'Share chat', 'A read-only page for other people', () => shareChat(id), c], ['Chat', 'Export', 'Save or share as a text file', exportChat, c],
-    ['Model', 'Model and effort', $('model').textContent, modelSheet, 1], ['Model', 'Permissions', MODES[mode]?.[0] || mode, modeSheet, 1], ['Model', 'Output style', 'How Claude writes its replies', styleSheet, 1], ['Model', 'Context', 'What fills the context window', contextSheet, c], ['Model', 'Compact', 'Summarize older messages to free space', () => { T.value.trim() ? toast('Send or clear your message first') : go({ t: 'send', id, cwd, text: '/compact', mode, model, effort, fast, think, images: [] }) }, c],
+    ['Model', 'Model and effort', $('model').textContent, modelSheet, 1], ['Model', 'Permissions', modes()[mode]?.[0] || mode, modeSheet, 1], ['Model', 'Output style', 'How Claude writes its replies', styleSheet, 1], ['Model', 'Context', 'What fills the context window', contextSheet, c], ['Model', 'Compact', 'Summarize older messages to free space', () => { T.value.trim() ? toast('Send or clear your message first') : go({ t: 'send', id, cwd, text: '/compact', mode, model, effort, fast, think, images: [] }) }, c],
     ['Setup', 'Stats', 'Costs, usage and system', () => M.openStats(), 1], ['Setup', 'Account and usage', 'Plan limits and version', usageSheet, 1], ['Setup', 'Connectors', 'MCP servers and claude.ai connectors', () => settings('connectors'), 1], ['Setup', 'Instructions and memory', 'CLAUDE.md and saved notes', memorySheet, 1], ['Setup', 'Permission rules and hooks', '', rulesSheet, 1],
-    ['Pocket', 'Settings', 'Themes, colours, fonts, layout', () => settings(), 1], ['Pocket', 'Notifications', nameOf(LEVELS, level()), () => settings('alerts'), 1]]
+    ['Pocket', 'Settings', 'Themes, colours, fonts, layout', () => settings(), 1], ['Pocket', 'Notifications', nameOf(LEVELS, level()), () => settings('alerts'), 1],
+    ['Pocket', 'Agents', 'Codex, Gemini, llama.cpp and others', () => settings('agents'), 1], ['Pocket', 'Devices', 'Pair a phone with a QR code', () => settings('devices'), 1]]
+  return A() ? all.filter(x => !ONLY.has(x[1])) : all
 }
 function menu() {
   const inp = el('input', { type: 'search', placeholder: 'Search actions and commands', autocomplete: 'off' }), box = el('div'); inp.setAttribute('aria-label', 'Search actions and commands')
@@ -1616,7 +1639,7 @@ function rewindList() {
 function findSheet() {
   const inp = el('input', { type: 'search', placeholder: 'Words to find' }), box = el('div'); inp.setAttribute('aria-label', 'Words to find'); let t
   inp.oninput = () => { clearTimeout(t); t = setTimeout(async () => { const q = inp.value.trim(); if (!q) return box.replaceChildren(); try { const r = await req('find', { id, q }); if (inp.value.trim() !== q) return
-    box.replaceChildren(...(r.length ? r.map(h => opt(h.who === 'user' ? 'You' : 'Claude', h.text, false, () => jump(h, q))) : [el('p', { textContent: 'No matches' })])) } catch (e) { toast(e.message) } }, 250) }
+    box.replaceChildren(...(r.length ? r.map(h => opt(h.who === 'user' ? 'You' : who(), h.text, false, () => jump(h, q))) : [el('p', { textContent: 'No matches' })])) } catch (e) { toast(e.message) } }, 250) }
   sheet('Find in this chat', el('div', { className: 'find' }, inp), box); inp.focus()
 }
 let after = null
@@ -1632,9 +1655,10 @@ function sideSheet() {
 }
 // The page for sharing loads only when it is asked for.
 let sharer
+let sharedBy = 'Claude'
 async function shareChat(of) {
-  try { sharer ??= (await import('./share.js')).default({ el, btn, req, sheet, toggle, toast, copyText, close, shut, clock, md, purify, drawMath, open: t => !!panel && sheetNow === t }) } catch { return toast('Sharing is ready after Pocket restarts itself. Then load this page again.') }
-  sharer(of)
+  try { sharer ??= (await import('./share.js')).default({ el, btn, req, sheet, toggle, toast, copyText, close, shut, clock, md, purify, drawMath, open: t => !!panel && sheetNow === t, by: () => sharedBy }) } catch { return toast('Sharing is ready after Pocket restarts itself. Then load this page again.') }
+  sharedBy = agentName(list.find(s => s.id === of)?.agent || 'claude').replace('claude', 'Claude'); sharer(of)
 }
 async function exportChat() {
   sheet('Export', el('p', { textContent: 'Loading…' }), shut())
@@ -1690,8 +1714,9 @@ function paint() { wake(); pulse();
   const away = M && M.view() !== 'chat'; if (away) $('title').children[0].textContent = M.view() === 'term' ? 'Terminal' : 'Stats'
   $('title').children[1].textContent = (id && where ? `Open in ${where} · ` : st.tasks ? `${st.tasks} in background · ` : st.percent >= 50 ? `${Math.round(st.percent)}% of context used · ` : '') + short(cwd)
   $('sug').hidden = !(st.suggestion && st.live && !st.busy && !has && !asks.length); if ($('sug').lastElementChild.textContent !== (st.suggestion || '')) $('sug').lastElementChild.textContent = st.suggestion || ''
-  $('mode').textContent = MODES[mode]?.[0] || mode; $('mode').classList.toggle('danger', mode === 'bypassPermissions')
-  const cur = info(model); $('model').textContent = [cur?.value === 'default' ? cur.description.split(' · ')[0] || 'Default' : cur?.name || model && nice(model) || 'Default', effort && (!cur && model || cur?.efforts?.includes(effort)) ? EFFORT[effort] : '', fast && cur?.fast ? 'Fast' : ''].filter(Boolean).join(' · ')
+  $('mode').textContent = modes()[mode]?.[0] || mode; $('mode').classList.toggle('danger', mode === 'bypassPermissions')
+  const cur = info(model); $('model').textContent = [cur?.value === 'default' ? cur.description.split(' · ')[0] || 'Default' : cur?.name || model && nice(model) || 'Default', effort && (!cur && model || cur?.efforts?.includes(effort)) ? EFFORT[effort] || effort : '', fast && cur?.fast ? 'Fast' : ''].filter(Boolean).join(' · ')
+  T.placeholder = `Message ${A() ? who() : 'Claude Code'}`
   $('send').disabled = !up || !has || !!pending
   $('stop').hidden = !(st.busy && st.live); $('send').hidden = !$('stop').hidden && !has
   paintWork()
@@ -1716,6 +1741,7 @@ let tall = 0, vh = 0, fitAf = 0
 const fit = () => { fitAf = 0; if (vv.scale > 1.01) return; const h = Math.round(vv.height); tall = Math.max(tall, h); document.body.classList.toggle('kb', !VK && matchMedia('(pointer:coarse)').matches && h < tall - 140 && /TEXTAREA|INPUT|IFRAME/.test(document.activeElement?.tagName)); if (h === vh) return; vh = h; document.documentElement.style.setProperty('--vh', h + 'px'); scrollTo(0, 0); if (stick) bottom() }
 if (vv) { vv.addEventListener('resize', () => { fitAf ||= requestAnimationFrame(fit) }); fit() }
 
+const AG = agentPages({ el, btn, card, h3, req, toast, toggle, sheet, opt, shut, close, copyText, ago, setup: () => settings('agents') })
 M = more({ shape, hold, buzz, $, el, btn, icon, store, req, toast, toastDo, sheet, done, close, toggle, h3, card, line, segment, bar, clock, short, base, sizeOf, still, side, fill, openChat, newChat, openFiles, showFiles, settings, here, paint: () => paint(), mention: mention1,
   cwd: () => cwd, list: () => list, usage: () => homeUsage(true), keyboard: h => keyboard(h), online: async () => { for (let i = 0; i < 100 && !up; i++) await new Promise(r => setTimeout(r, 100)); return up }, filesOn: () => filesOn, filesAt: () => filesAt, filesBack: () => filesBack(), reloadFiles: () => filesOn || filesPos() === 'popup' && $('sheet').open ? filesSheet(filesAt, 'again') : 0, earlyFiles: () => { if (!filesOn && M.full()) filesSheet(cwd, 'early') } })
 addEventListener('orientationchange', () => { tall = 0 })

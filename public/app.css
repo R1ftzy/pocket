@@ -636,3 +636,6 @@ main>footer::before{top:-32px;background:linear-gradient(transparent,color-mix(i
 .shfull{flex:0 0 100%;min-width:0;padding:0 12px 12px 46px}.shfull p{white-space:pre-wrap;overflow-wrap:anywhere}:is(#sheet,#dock) .shfull>p{color:var(--ink);padding:0}.shfull .md p{white-space:normal}:is(#sheet,#dock) .shfull .md p{color:var(--ink);padding:0;margin:.6em 0}
 :is(#sheet,#dock) .shfull .md h2{text-align:left;padding:0;margin:1em 0 .4em}:is(#sheet,#dock) p.shnew{color:var(--ink);margin:0 0 12px}.shgo{position:sticky;bottom:calc(env(safe-area-inset-bottom) + 12px);z-index:1}.shgo:disabled{opacity:1;background:color-mix(in srgb,var(--acc) 45%,var(--pop))}
 :is(#sheet,#dock) p.shwarn{color:var(--red);margin:12px 0 0}:is(#sheet,#dock) p.shnote{font-size:13.5px;margin:0 0 12px}
+
+/* agents and devices */
+.agp input{width:100%;margin:6px 0;padding:10px 12px;font:inherit;color:inherit;background:var(--bg,transparent);border:1px solid var(--line);border-radius:12px}.paircode{display:grid;justify-items:center;gap:8px;text-align:center;padding:4px 0}.paircode:empty{display:none}.paircode img{width:min(260px,100%);border-radius:14px}.paircode p{margin:0;font-size:14px;color:var(--dim)}.paircode code{font-family:var(--mono,monospace);overflow-wrap:anywhere;user-select:all}

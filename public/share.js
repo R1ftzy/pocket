@@ -51,7 +51,7 @@ export default function share({ el, btn, req, sheet, toggle, toast, copyText, cl
     for (const i of items) { if (!on.has(i.n)) { gap++; continue } skip()
       out.push(i.k === 'user' ? `<div class="u"><span class="sr">Question: </span>${esc(i.text)}${i.images ? `<small>${many(i.images, 'photo')}, not shown here</small>` : ''}</div>` : `<div class="c">${await reply(id, i.text, withPics)}</div>`) }
     skip(); const day = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
-    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';img-src data:"><title>${esc(title)}</title><style>${CSS}</style></head><body><main>${head ? `<header><h1 class="top">${esc(title)}</h1><p>A chat with Claude, shared on ${day}</p></header>` : ''}${out.join('\n')}<footer>A read-only copy made with Pocket. Claude can make mistakes.</footer></main></body></html>`
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';img-src data:"><title>${esc(title)}</title><style>${CSS}</style></head><body><main>${head ? `<header><h1 class="top">${esc(title)}</h1><p>A chat with ${esc(by())}, shared on ${day}</p></header>` : ''}${out.join('\n')}<footer>A read-only copy made with Pocket. ${esc(by())} can make mistakes.</footer></main></body></html>`
   }
   function saveFile(title, html) {
     const f = new File([html], (title.replace(/[^\p{L}\p{N} _-]+/gu, '').trim().slice(0, 60) || 'chat') + '.html', { type: 'text/html' })
@@ -71,7 +71,7 @@ export default function share({ el, btn, req, sheet, toggle, toast, copyText, cl
     const count = el('b'), all = el('button', { className: 'mini', onclick: () => { const full = on.size === items.length; on.clear(); if (!full) for (const i of items) on.add(i.n); draw() } }), rows = []
     const list = el('div', { className: 'shlist' }, ...items.map(i => {
       const bad = risky.includes(i), tick = el('button', { className: 'shtick', onclick: () => { on.has(i.n) ? on.delete(i.n) : on.add(i.n); draw() } }, el('i')), few = plain(i).replace(/\s+/g, ' ').trim().slice(0, 160)
-      const text = el('button', { className: 'shtext' }, el('small', { textContent: (i.k === 'user' ? 'You' : 'Claude') + (bad ? ' · may hold a key or password' : '') }), el('span', { textContent: few || many(i.images || 1, 'photo') })), row = el('div', { className: 'shrow' + (bad ? ' bad' : '') }, tick, text)
+      const text = el('button', { className: 'shtext' }, el('small', { textContent: (i.k === 'user' ? 'You' : by()) + (bad ? ' · may hold a key or password' : '') }), el('span', { textContent: few || many(i.images || 1, 'photo') })), row = el('div', { className: 'shrow' + (bad ? ' bad' : '') }, tick, text)
       tick.setAttribute('role', 'checkbox'); tick.setAttribute('aria-label', 'Include: ' + few.slice(0, 60)); text.setAttribute('aria-expanded', false)
       text.onclick = () => { const was = row.querySelector('.shfull'); text.setAttribute('aria-expanded', !was); if (was) return was.remove(); row.append(el('div', { className: 'shfull' }, i.k === 'user' ? el('p', { textContent: i.text || few }) : md(i.text))) }
       rows.push([i, row, tick]); return row
@@ -88,7 +88,7 @@ export default function share({ el, btn, req, sheet, toggle, toast, copyText, cl
     function draw() {
       for (const [i, row, tick] of rows) { row.classList.toggle('off', !on.has(i.n)); tick.setAttribute('aria-checked', on.has(i.n)) }
       count.textContent = `${on.size} of ${many(items.length, 'message')}`; all.textContent = on.size === items.length ? 'None' : 'All'
-      const p = nPics(); picRow.replaceChildren(...(p ? [toggle('Pictures', `${many(p, 'picture')} in Claude’s replies`, withPics, v => { withPics = v; draw() })] : []))
+      const p = nPics(); picRow.replaceChildren(...(p ? [toggle('Pictures', `${many(p, 'picture')} in ${by()}’s replies`, withPics, v => { withPics = v; draw() })] : []))
       go.disabled = !on.size; if (file) file.disabled = !on.size; go.textContent = d.can ? `${d.now ? 'Update with' : 'Share'} ${many(on.size, 'message')}` : 'Save the page as a file'
     }
     go.classList.add('shgo'); draw()

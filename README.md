@@ -2,7 +2,10 @@
 
 I js wanted to claudemax my job while taking a shit, rest of the readme is claudeslop
 
-A phone-friendly web front end for [Claude Code](https://claude.com/claude-code), running on your own machine.
+A phone-friendly web front end for [Claude Code](https://claude.com/claude-code) and other coding agents, running on your own machine.
+
+> This is the `agents` branch. It adds Codex, Gemini CLI, other agents and llama.cpp, a tunnel, and pairing with a QR code.
+> It is not in `main`. [TESTING.md](TESTING.md) lists what was tested and what was not.
 
 Claude Code's desktop and editor interfaces are hard to use on a small screen. Pocket is a small web app that
 you open on your phone or laptop. It drives the Claude Code installed on your machine, with your own sign-in,
@@ -39,18 +42,18 @@ files and chat history.
 
 You need:
 
-- Linux with systemd
+- Linux. With systemd, Pocket runs as a service; without it, you start it with `pocket start`
 - Node.js 20 or newer, and npm
-- Claude Code installed and signed in for your user (run `claude` once)
-- `sudo`, to install the service
+- at least one agent, installed and signed in for your user: Claude Code, or one from [Agents](#agents)
+- `sudo` for a system service. Without it, the installer makes a service of your user
 - Python 3, for the terminal, and `zip`, only to download whole folders
-- a safe way to reach the machine from your phone, such as code-server (see [Opening Pocket](#opening-pocket))
 
 ## Install
 
 ```bash
 git clone <this repository> pocket-src
 cd pocket-src
+git checkout agents
 ./install.sh
 ```
 
@@ -64,9 +67,60 @@ PORT=8130 SERVICE=pocket2 POCKET_DIR=~/pocket2 ./install.sh
 You can also ask Claude Code to do it: open it in this folder and paste the prompt from
 [INSTALL-PROMPT.md](INSTALL-PROMPT.md).
 
+At the end the installer offers to turn on a tunnel and shows a QR code for your phone. You can do that later with `pocket setup`.
+
+## Agents
+
+| Agent | How Pocket talks to it | Sign in with |
+|---|---|---|
+| Claude Code | Claude Agent SDK | `claude` |
+| Codex | `codex app-server` | `codex login` |
+| Gemini CLI | ACP, `gemini --acp` | `gemini` |
+| opencode | ACP, `opencode acp` | `opencode auth login` |
+| Qwen Code | ACP, `qwen --acp` | `qwen` |
+| Copilot CLI, Cursor CLI, Goose | ACP | their own command |
+| llama.cpp | the chat API of `llama-server` | nothing |
+
+ACP is the [Agent Client Protocol](https://agentclientprotocol.com). Pocket finds the installed agents by itself. Choose one on the home page,
+under **With**. A chat stays with the agent it was started with.
+
+**llama.cpp.** Start a server with a model that can call tools: `llama-server -m model.gguf --jinja`. Pocket looks at `http://127.0.0.1:8080`;
+for another address use Settings, Agents, or `pocket llama URL`. The model gets tools to read, search and edit files and to run commands.
+It reads files in the chat's folder without asking, and asks before everything else.
+
+**Another ACP agent.** Add it to `~/.local/state/pocket/agents.json`:
+
+```json
+{ "agents": [{ "id": "mine", "name": "My agent", "command": "my-agent", "args": ["acp"] }] }
+```
+
+Chats of these agents have no rewind, side questions, copies, task list, connectors or cost statistics. Chats you start in the agent's own terminal
+interface are not listed. "Ask first" shows you every request an agent makes, but the agent decides what it asks about. opencode, for example, asks about
+little unless you change its settings.
+
+## Pairing a phone
+
+```bash
+pocket setup      # turn on a tunnel and pair
+pocket pair       # a QR code for one more device
+pocket devices    # who has access; pocket unpair ID takes it away
+```
+
+The same is in the app under **Devices**. A code works once, for five minutes.
+
+| Tunnel | Address | Needs |
+|---|---|---|
+| `pocket tunnel cloudflare` | new at each restart, so devices pair again | nothing; `cloudflared` is downloaded after you agree |
+| `POCKET_TUNNEL_TOKEN=… pocket tunnel cloudflare pocket.example.com` | always the same | a Cloudflare tunnel of your own that leads to `http://localhost:8124` |
+| `pocket tunnel tailscale` | always the same | Tailscale on the machine and on the phone |
+| `pocket tunnel own pocket.example.com` | always the same | your own HTTPS proxy to `127.0.0.1:8124`, with the Host header unchanged |
+
+The tunnel leads to a second port (8124, or `POCKET_GATE_PORT`) that lets only paired devices in. With Cloudflare, the traffic is decrypted at Cloudflare on its way.
+An iPhone keeps the Home screen app apart from Safari, so it can ask for a code of its own.
+
 ## Opening Pocket
 
-Pocket listens on `127.0.0.1` only. It has **no sign-in of its own**, so put it behind one.
+Pocket's main port listens on `127.0.0.1` only and has **no sign-in of its own**. Without a tunnel, put it behind one:
 
 | How | Address |
 |---|---|
@@ -84,7 +138,7 @@ Apple's WebKit does not let web pages vibrate the device. There, a third button 
 **Anyone who can open Pocket can do anything your user can do on the machine.** Claude Code runs commands, and
 the file browser can read and download any file your user can read.
 
-- Never expose the port to the internet or your network without a sign-in that only you pass.
+- Never expose the main port (8123) to the internet or your network without a sign-in that only you pass.
 - The server refuses connections from other sites, and from names it does not know. The installer finds code-server's name;
   otherwise set `POCKET_HOSTS=your.address` in the service (several with commas). Without it, Pocket accepts any name and says so in its log.
 - Bypass permissions is set for one chat at a time and is never the default.
@@ -119,6 +173,9 @@ Pocket's own data (notification keys, unread marks, bookmarks, uploads, cached f
 | `projects.mjs` | Finds the project of each chat |
 | `git.mjs` | Reads the state of your repositories. It changes nothing |
 | `share.mjs`, `public/share.js` | The shared page of a chat |
+| `agents/` | Agents other than Claude Code: `codex.mjs`, `acp.mjs`, `llama.mjs`, and their chats in `index.mjs` |
+| `gate.mjs`, `public/pair.*` | The port for paired devices, pairing and the tunnel |
+| `cli.mjs` | The `pocket` command |
 | `push.mjs`, `public/sw.js` | Notifications |
 | `gfont.mjs` | Fetches Google fonts on the server, so the page loads nothing from other sites |
 | `term.mjs`, `ptyrun.py`, `public/term.*` | The terminal |
