@@ -96,7 +96,7 @@ function agentRow() {
 // The chosen agent flies between its place in the title and the middle of the wheel. It is a copy over the panel; the real ones wait for it.
 function spot() {
   const d = $('dock'), pill = d.querySelector('.agrow [aria-pressed=true]'), row = d.querySelector('.prov .wheel [aria-selected=true]:not([aria-hidden])') || d.querySelector('.prov .wheel [aria-selected=true]'), n = pill || row; if (!n) return null
-  const box = n.getBoundingClientRect(), at = x => x.getBoundingClientRect(); return { box, face: at(n.querySelector('.face,.clawd')), name: at(n.querySelector('b')), k: n.k, r: pill ? 22 : 16, hide: pill || d.querySelector('.prov .wbox'), wheel: pill ? null : d.querySelector('.prov .wheel'), bg: pill ? getComputedStyle(pill).backgroundColor : getComputedStyle(d.querySelector('.prov .wbox'), '::before').backgroundColor }
+  const cut = !pill && d.querySelector('.wcut'), at = x => x.getBoundingClientRect(); return { box: at(cut ? cut.firstChild : n), face: at(n.querySelector('.face,.clawd')), name: at(n.querySelector('b')), k: n.k, r: pill ? '22px 22px 22px 22px' : '27px 9px 9px 27px', hide: pill || d.querySelector('.prov .wbox'), along: pill ? [] : [d.querySelector('.prov .wheel'), cut], bg: getComputedStyle(pill || cut.firstChild).backgroundColor }
 }
 function turnInto(f) {
   const a = still() ? null : spot(); swap = !!a; f(); swap = false; if (!a) return
@@ -104,32 +104,36 @@ function turnInto(f) {
     const b = panel === 'bar' && spot(); if (!b || a.k !== b.k) return
     const d = $('dock'), z = d.currentCSSZoom || 1, q = d.getBoundingClientRect(), W = Math.max(a.box.width, b.box.width), H = Math.max(a.box.height, b.box.height), mark = face(a.k), name = el('b', { textContent: a.k === 'claude' ? 'Claude' : agentName(a.k) }), fly = el('div', { className: 'agfly' }, mark, name)
     Object.assign(fly.style, { width: W / z + 'px', height: H / z + 'px' }); d.append(fly); b.hide.classList.add('wait')
-    const put = s => `translate(${(s.box.left - q.left) / z}px,${(s.box.top + s.box.height / 2 - q.top - H / 2) / z}px)`, cut = s => `inset(${(H - s.box.height) / 2 / z}px ${(W - s.box.width) / z}px ${(H - s.box.height) / 2 / z}px 0px round ${s.r}px)`, inner = (s, x) => `translate(${(x.left - s.box.left) / z}px,${(H / 2 + x.top - s.box.top - s.box.height / 2) / z}px)`
+    const put = s => `translate(${(s.box.left - q.left) / z}px,${(s.box.top + s.box.height / 2 - q.top - H / 2) / z}px)`, cut = s => `inset(${(H - s.box.height) / 2 / z}px ${(W - s.box.width) / z}px ${(H - s.box.height) / 2 / z}px 0px round ${s.r})`, inner = (s, x) => `translate(${(x.left - s.box.left) / z}px,${(H / 2 + x.top - s.box.top - s.box.height / 2) / z}px)`
     // The other rows travel with it, so nothing ever passes over them.
-    b.wheel?.animate([{ transform: `translateY(${(a.box.top + a.box.height / 2 - b.box.top - b.box.height / 2) / z}px)` }, { transform: 'none' }], { ...FLOW, fill: 'none' })
+    for (const n of b.along) n.animate([{ transform: `translateY(${(a.box.top + a.box.height / 2 - b.box.top - b.box.height / 2) / z}px)` }, { transform: 'none' }], { ...FLOW, fill: 'none' })
     fly.animate([{ transform: put(a), clipPath: cut(a), backgroundColor: a.bg }, { transform: put(b), clipPath: cut(b), backgroundColor: b.bg }], FLOW).onfinish = () => { fly.remove(); b.hide.classList.remove('wait') }
     mark.animate([{ transform: inner(a, a.face) }, { transform: inner(b, b.face) }], FLOW); name.animate([{ transform: inner(a, a.name) }, { transform: inner(b, b.name) }], FLOW)
   })
 }
+const DO = { Use: 'M5 12.5l4.500 4.500L19 7.500', 'In use': 'M5 12.5l4.500 4.500L19 7.500', Install: 'M12 4.500v11M7 11l5 5 5-5M6 20h12', 'Sign in': 'M10 16.500l4.500-4.500L10 7.500M14.500 12H4M14 4.500h5.500v15H14', 'Add key': 'M8 15.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM11.500 12H20v3.500M16.500 12v2.500', Connect: 'M9.500 14.500l5-5M11 7.500l2-2a3.900 3.900 0 0 1 5.500 5.500l-2 2M13 16.500l-2 2A3.900 3.900 0 0 1 5.500 13l2-2', 'Get it': 'M7.500 16.500l9-9M9.500 7.500h7v7' }
+const backTo = (f, t) => { const b = el('button', { className: 'ic', onclick: f }, icon('M14.5 6l-6 6 6 6')); b.setAttribute('aria-label', t); return b }
+// The end of a small panel: one shape cut in two, back and the thing to do.
+const cutBar = (what, t, f) => { const go = el('button', { className: 'cdo', onclick: f }, icon(DO[what]), t); return Object.assign(el('div', { className: 'cutbar' }, backTo(providers, 'Back to the agents'), f ? go : null), { go }) }
 const ORDER = ['claude', 'codex', 'gemini', 'llama', 'deepseek']
 function providers() {
   const place = a => { const i = ORDER.indexOf(a.id); return i < 0 ? 9 : i }, l = [...everyone(), ...missing.map(a => ({ ...a, gone: true }))].sort((a, b) => place(a) - place(b)), many = a => a.models?.length ? `${a.models.length} model${a.models.length > 1 ? 's' : ''}` : ''
   const state = a => a.gone ? a.needs === 'key' ? 'Add key' : a.needs ? 'Connect' : a.npm ? 'Install' : 'Get it' : a.signedOut ? 'Sign in' : a.id === agent ? 'In use' : ''
-  const about = a => a.id === 'llama' ? a.gone ? 'A model on your own machine. Start llama-server first' : 'A model on your own machine' : a.id === 'deepseek' ? a.gone ? 'In DeepSeek’s cloud, with your own key' : 'In DeepSeek’s cloud. ' + many(a) : a.gone ? a.npm ? 'Not here yet. Installs with one tap' : `Not here yet. Install it from ${a.site}` : a.signedOut ? 'On this machine, but not signed in yet' : many(a) || 'Ready on this machine'
+  const about = a => a.id === 'llama' ? a.gone ? 'On your own machine. Start llama-server first' : 'A model on your own machine' : a.id === 'deepseek' ? a.gone ? 'In DeepSeek’s cloud, with your own key' : 'In DeepSeek’s cloud. ' + many(a) : a.gone ? a.npm ? 'Not here yet. Installs with one tap' : `Not here yet. Install it from ${a.site}` : a.signedOut ? 'On this machine, but not signed in yet' : many(a) || 'Ready on this machine'
   const act = a => { if (!a.gone && !a.signedOut) return a.id === agent ? turnInto(() => modelSheet(true)) : turnInto(() => useAgent(a.id)); a.needs ? linkSheet(a) : a.gone ? a.npm ? inTerm(a, 'install') : getAgent(a) : inTerm(a, 'login') }
-  let now = l.find(a => a.id === agent) || l[0]; const go = btn('pri', '', () => act(now)), show = a => { now = a; const t = a.gone || a.signedOut ? { 'Add key': `Add your ${a.name} key`, Connect: `Connect ${a.name}`, Install: `Install ${a.name}`, 'Get it': `How to get ${a.name}`, 'Sign in': `Sign in to ${a.name}` }[state(a)] : a.id === agent ? `Stay with ${a.name}` : `Use ${a.name}`; if (go.textContent !== t) go.textContent = t }; show(now)
-  const back = el('button', { className: 'ic', onclick: () => { now = l.find(a => a.id === agent); turnInto(() => modelSheet(true)) } }, icon('M14.5 6l-6 6 6 6')); back.setAttribute('aria-label', 'Back to the models')
-  sheet('Agents', el('div', { className: 'dtop' }, back, el('b', { textContent: 'Choose an agent' })), el('div', { className: 'prov' }, wheel(l, { name: 'Agent', at: Math.max(0, l.findIndex(a => a.id === agent)), tall: true, say: about, turn: show, tap: act, row: a => [face(a.id), el('b', { textContent: a.name }), el('small', { textContent: state(a) })] })), go)
+  // The row in the middle is the control: one shape cut in two, who it is and what a tap does.
+  const verb = el('b'), say = el('p', { className: 'wabout' }), cut = el('div', { className: 'wcut' }, el('i'), verb), show = a => { const t = state(a) || 'Use'; if (verb.t === t) return; verb.t = t; verb.classList.toggle('on', t !== 'In use'); verb.replaceChildren(icon(DO[t]), t); if (cut.isConnected && !still()) verb.firstChild.animate([{ transform: 'scale(.4)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 300, easing: 'cubic-bezier(.2,.8,.2,1)' }) }
+  sheet('Agents', el('div', { className: 'dtop' }, backTo(() => turnInto(() => modelSheet(true)), 'Back to the models'), say), el('div', { className: 'prov' }, wheel(l, { name: 'Agent', at: Math.max(0, l.findIndex(a => a.id === agent)), about: say, cut, say: about, turn: show, tap: act, row: a => [face(a.id), el('b', { textContent: a.name }), el('small', { textContent: state(a) })] })))
 }
 // What llama.cpp and DeepSeek need before they can be used: an address, or a key.
 function linkSheet(a) {
   const local = a.id === 'llama', f = el('input', { type: local ? 'url' : 'password', placeholder: local ? 'http://127.0.0.1:8080' : 'sk-…', autocapitalize: 'off', autocomplete: 'off', spellcheck: false }), err = el('p', { className: 'hint' }); f.setAttribute('aria-label', local ? 'Address of llama-server' : 'DeepSeek key')
-  const go = btn('pri', local ? 'Connect' : 'Save and use', async () => {
-    go.disabled = true; err.textContent = local ? 'Looking for the server…' : 'Trying the key…'
+  const end = cutBar(local ? 'Connect' : 'Use', local ? 'Connect' : 'Save and use', async () => {
+    const go = end.go; go.disabled = true; err.textContent = local ? 'Looking for the server…' : 'Trying the key…'
     try { if (local) { await req('llama', { url: f.value.trim() || f.placeholder, key: '' }); await req('probe', { agent: a.id }) } else { if (!f.value.trim()) throw new Error('Paste your key first'); await req('deepseek', { key: f.value }) } } catch (e) { go.disabled = false; err.textContent = e.message; return }
     if (f.isConnected) { f.blur(); useAgent(a.id) }
-  }); f.onkeydown = e => { if (e.key === 'Enter') go.click() }
-  sheet(a.name, face(a.id, 'big'), el('p', { textContent: local ? 'Start llama-server with a model on this machine, or give the address of another one.' : 'Paste a key from platform.deepseek.com. It is kept on this machine only. Your messages, and the files DeepSeek reads for you, go to DeepSeek’s servers.' }), f, err, go, btn('sec', 'Back', providers))
+  }); f.onkeydown = e => { if (e.key === 'Enter') end.go.click() }
+  sheet(a.name, face(a.id, 'big'), el('p', { textContent: local ? 'Start llama-server with a model on this machine, or give the address of another one.' : 'Paste a key from platform.deepseek.com. It is kept on this machine only. Your messages, and the files DeepSeek reads for you, go to DeepSeek’s servers.' }), f, err, end)
 }
 // A chat stays with its agent, so another agent means a new chat in the same folder. What you typed stays.
 function useAgent(k) {
@@ -141,7 +145,7 @@ function useAgent(k) {
 const inTerm = (a, what) => { close(); M.newTerm({ agent: a.id, what }) }
 function getAgent(a) {
   sheet(a.name, el('p', { textContent: a.npm ? 'It is not on this machine yet. Pocket opens a terminal and installs it for your user with npm. Then come back here and tap it.' : `It is not on this machine yet. Install it from ${a.site || 'its website'}, then come back here.` }),
-    a.npm ? btn('pri', 'Install', () => inTerm(a, 'install')) : null, btn('sec', 'Back', providers))
+    a.npm ? cutBar('Install', 'Install', () => inTerm(a, 'install')) : cutBar('Get it', '', null))
 }
 
 // ---------- connection ----------
@@ -658,7 +662,7 @@ let closingBar = false
 let lead = null, wasAt = null
 function flow(change, end, shut) {
   const b = $('box'), f = b.parentElement, low = () => b.getBoundingClientRect().bottom, y0 = wasAt ?? low(), go = lead; lead = wasAt = null; f.classList.add('snap'); const cut = flowing && parseFloat(getComputedStyle(b).clipPath.slice(6)) || 0, h0 = b.offsetHeight - cut, was = parts(b); flowing?.cancel(); flowing = null; b.classList.remove('flow'); b.style.height = ''
-  go?.(); change(); const full = b.offsetHeight, h1 = shut ? shut() : full; if (!shut) glide(b, was)
+  go?.(); change(); over(); const full = b.offsetHeight, h1 = shut ? shut() : full; if (!shut) glide(b, was)
   const fin = () => { flowing?.cancel(); flowing = null; b.classList.remove('flow'); b.style.height = ''; end?.(); over(); foot() }
   const dy = (y0 - low()) / (b.currentCSSZoom || 1); f.classList.remove('snap')
   if (still() || Math.abs(h0 - h1) < 1 && Math.abs(dy) < 1) return fin()
@@ -757,11 +761,11 @@ function effortBar(m) {
 // through it, and at rest the wheel goes back to the middle one without anything to see. Only the rows in sight are filled.
 // `o` makes it a wheel of something else: then turning only shows, and a tap on the one in the middle chooses it.
 function wheel(l, o) {
-  const w = el('div', { className: 'wheel' + (o?.tall ? ' tall' : ''), tabIndex: 0 }), H = o?.tall ? 54 : 48, N = l.length, about = el('p', { className: 'wabout' }), mod = i => (i % N + N) % N, K = Math.ceil(120 / N); let t = 0, set = false, lit = new Set()
+  const w = el('div', { className: 'wheel' + (o ? ' tall' : ''), tabIndex: 0 }), H = o ? 54 : 48, N = l.length, about = o?.about || el('p', { className: 'wabout' }), mod = i => (i % N + N) % N, K = Math.ceil(120 / N); let t = 0, set = false, lit = new Set()
   const at = () => o ? o.at : Math.max(0, l.findIndex(x => x.value === model || !model && x.full && x.full === info('')?.full)), to = i => w.scrollTo({ top: i * H, behavior: still() ? 'auto' : 'smooth' })
   w.append(...Array.from({ length: 2 * K + 1 }, (_, c) => c).flatMap(c => l.map((x, i) => { const b = el('button', { tabIndex: -1, onclick: () => o && Math.round(w.scrollTop / H) === c * N + i ? o.tap(x) : to(c * N + i) }); b.k = x.id; if (c !== K) b.setAttribute('aria-hidden', true); return b }))); w.setAttribute('role', 'listbox'); w.setAttribute('aria-label', o?.name || 'Model')
   const turn = () => { const p = w.scrollTop / H; const near = new Set(); for (let i = Math.max(0, Math.floor(p) - 4); i <= p + 5 && i < w.children.length; i++) near.add(i)
-    for (const i of new Set([...lit, ...near])) { const b = w.children[i], d = i - p, a = Math.min(1, Math.abs(d) / (o?.tall ? 3.2 : 2.6)); if (!b.firstChild) b.append(...(o ? o.row(l[mod(i)]) : [l[mod(i)].name])); b.style.opacity = 1 - a * .85; b.style.transform = `perspective(${o ? 1600 : 400}px) rotateX(${Math.max(-70, Math.min(70, d * -24))}deg) scale(${1 - a * .12})`; b.setAttribute('aria-selected', Math.round(p) === i) } lit = near
+    for (const i of new Set([...lit, ...near])) { const b = w.children[i], d = i - p, a = Math.min(1, Math.abs(d) / (o ? 3.2 : 2.6)); if (!b.firstChild) b.append(...(o ? o.row(l[mod(i)]) : [l[mod(i)].name])); b.style.opacity = 1 - a * .85; b.style.transform = `perspective(${o ? 1600 : 400}px) rotateX(${Math.max(-70, Math.min(70, d * -24))}deg) scale(${1 - a * .12})`; b.setAttribute('aria-selected', Math.round(p) === i) } lit = near
     const x = l[mod(Math.round(p))], s = o ? o.say(x) : x.ends ? `Older model. ${x.description}` : x.value.startsWith('claude-') ? 'Older model' : x.description; if (about.textContent !== s) about.textContent = s; o?.turn(x) }
   const rest = () => { if (!w.offsetHeight) return; const i = Math.round(w.scrollTop / H), c = K * N + mod(i); if (i !== c && !held) { was = c; w.scrollTop += (c - i) * H; turn() } }
   let was = -1, held = false; w.ontouchstart = () => { held = true }; w.ontouchend = w.ontouchcancel = () => { held = false; clearTimeout(t); t = setTimeout(end, 160) }
@@ -769,7 +773,7 @@ function wheel(l, o) {
   // A closed panel scrolls back to its start by itself; that is not a choice.
   w.onscroll = () => { if (!set || !w.offsetHeight || !panel) return; turn(); const i = Math.round(w.scrollTop / H); pick = l[mod(i)]; if (i !== was) buzz(12); was = i; clearTimeout(t); t = setTimeout(end, 160) }
   w.onkeydown = e => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d) { e.preventDefault(); to(Math.round(w.scrollTop / H) + d) } else if (o && e.key === 'Enter') { e.preventDefault(); o.tap(l[mod(Math.round(w.scrollTop / H))]) } }
-  requestAnimationFrame(() => { w.scrollTop = (K * N + at()) * H; turn(); requestAnimationFrame(() => { set = true }) }); return el('div', { className: 'wbox' }, about, w)
+  requestAnimationFrame(() => { w.scrollTop = (K * N + at()) * H; turn(); requestAnimationFrame(() => { set = true }) }); return el('div', { className: 'wbox' }, o ? o.cut : about, w)
 }
 // With the wheel both switches are always there, so the panel keeps its height from model to model.
 const modelPair = m => [toggle('Fast', '', !!m?.fast && fast, v => tune({ fast: v }), !m?.fast), toggle('Thinking', '', think, v => tune({ think: v }), !m?.thinkOff)]
@@ -784,7 +788,7 @@ function modelPatch() {
 function modelSheet(anew) {
   if (anew !== true && M.isApp() && modelPatch()) return
   if (!panel || !document.querySelector('.agrow')) settled(() => req('agents').catch(() => {}))          // one may have been installed or signed in to since
-  if (A()?.signedOut) return sheet('Model', agentRow(), el('p', { textContent: `${who()} is on this machine, but not signed in. Sign in once in the terminal, then come back and tap ${who()} again.` }), btn('pri', 'Sign in', () => inTerm(A(), 'login')), shut())
+  if (A()?.signedOut) return sheet('Model', agentRow(), el('p', { textContent: `${who()} is on this machine, but not signed in. Sign in once in the terminal, then come back and tap ${who()} again.` }), cutBar('Sign in', 'Sign in', () => inTerm(A(), 'login')))
   if (A() && !A().models.length) return sheet('Model', agentRow(), el('p', { textContent: `${who()} tells its models once a chat with it has started. Until then it uses its own default.` }), shut())
   const models = mods(), wheels = M.isApp() && (!A() || models.length > 2 && models.length <= 40)
   if (!models.length) { probe(); return sheet('Model', agentRow(), el('p', { textContent: 'Loading models… Try again in a moment.' }), shut()) }
