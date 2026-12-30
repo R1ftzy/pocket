@@ -1,6 +1,6 @@
 // The mascots of the other agents: small animals and friends on the same pixel grid as Clawd, 18 wide and 13 high.
 // These are our own drawings, not the marks of the companies. Letters are colours (see `ink`); x: eyes, l: legs, < and >: arms.
-// Codex is the exception: a cluster of dots, at the end of this file.
+// Codex is the exception: a soft dot that changes its shape, at the end of this file.
 const legs = ['....ll......ll....', '....ll......ll....', '....ll......ll....']
 const PETS = {
   // a star, and its small twin
@@ -35,46 +35,42 @@ export function pet(k) {
   cache.set(k, out); return out
 }
 
-// ---------- Codex: twenty dots that keep forming other shapes and changing colour ----------
-const MANY = 20, SHAPES = (() => {
-  const all = f => Array.from({ length: MANY }, (_, i) => f(i, i / MANY * 2 * Math.PI)), line = (n, ...p) => Array.from({ length: n }, (_, i) => { const t = i / (n - 1) * (p.length - 1), k = Math.min(p.length - 2, Math.floor(t)), q = t - k; return [p[k][0] + (p[k + 1][0] - p[k][0]) * q, p[k][1] + (p[k + 1][1] - p[k][1]) * q, .95] })
-  // Dots at equal steps along a curve, which `f` gives for 0 to 1. A closed one does not come back onto its first dot.
-  const along = (f, open, size) => { const p = Array.from({ length: 401 }, (_, i) => f(i / 400)), d = [0]; for (let i = 1; i < 401; i++) d.push(d[i - 1] + Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1])); return all(i => [...p[Math.max(0, d.findIndex(x => x >= d[400] * i / (MANY - (open ? 1 : 0)) - 1e-9))], size]) }, T = 2 * Math.PI
-  const star = i => { const r = i % 2 ? 2.7 : 6.3, a = i * Math.PI / 5 - Math.PI / 2; return [r * Math.cos(a), r * Math.sin(a) + .4] }
-  const l = [
-    all(i => { const r = 5.6 * Math.sqrt((i + .5) / MANY), a = i * 2.39996; return [r * Math.cos(a), r * Math.sin(a), 1.3 - r * .06] }), // a ball
-    all((_, a) => [5.5 * Math.cos(a), 5.5 * Math.sin(a), .95]), // a ring
-    all(i => { const p = star(i >> 1), q = star((i >> 1) + 1); return i % 2 ? [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, .85] : [...p, 1.05] }), // a star
-    along(t => [7.6 * Math.cos(t * T), 7.4 * Math.sin(t * T) * Math.cos(t * T)], false, 1), // an eight on its side
-    [...line(12, [-7, -4.6], [-1.6, 0], [-7, 4.6]), ...line(8, [1, 4.6], [7, 4.6])], // the prompt of a terminal
-    along(t => [(t - .5) * 15, 3.6 * Math.sin(t * 2 * T)], true, 1), // a wave
-    along(t => { const a = t * T; return [6.2 * Math.sin(a) ** 3, -(4.9 * Math.cos(a) - 1.9 * Math.cos(2 * a) - .75 * Math.cos(3 * a) - .38 * Math.cos(4 * a)) - .6] }, false, 1), // a heart
-  ]
-  // Each dot goes to a near place in the next shape: swap two of them for as long as that makes the ways shorter.
-  const way = (p, q) => (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2
-  for (let n = 1; n < l.length; n++) for (let again = true; again;) { again = false; const p = l[n - 1], q = l[n]; for (let i = 0; i < MANY; i++) for (let j = 0; j < i; j++) if (way(p[i], q[j]) + way(p[j], q[i]) < way(p[i], q[i]) + way(p[j], q[j]) - 1e-6) { [q[i], q[j]] = [q[j], q[i]]; again = true } }
-  return l
-})()
-const HUES = [[31, 184, 140], [44, 164, 232], [124, 124, 246], [214, 104, 226], [246, 104, 134], [240, 148, 52]], EACH = 1700
-// The place, size and colour of every dot at time t. A dot sets off a little after the one before it, and rests shortly in each shape.
-const dotsAt = t => {
-  const n = Math.floor(t / EACH), f = t / EACH - n, A = SHAPES[n % SHAPES.length], B = SHAPES[(n + 1) % SHAPES.length], turn = Math.sin(t / 1300) * .12, c = Math.cos(turn), s = Math.sin(turn)
-  return A.map((a, i) => {
-    const b = B[i], q = Math.max(0, Math.min(1, (f - .28 - i / MANY * .14) / .58)), e = q * q * q * (q * (q * 6 - 15) + 10), m = k => a[k] + (b[k] - a[k]) * e, x = m(0), y = m(1), r = m(2) * (1 + .1 * Math.sin(t / 420 + i * 1.9))
-    const h = (t / 1900 + (x + y) / 13 + HUES.length) % HUES.length, k = Math.floor(h), z = HUES[(k + 1) % HUES.length]
-    return [(9 + x * c - y * s).toFixed(2), (5 + x * s + y * c).toFixed(2), r.toFixed(2), `rgb(${HUES[k].map((v, j) => Math.round(v + (z[j] - v) * (h - k)))})`]
-  })
+// ---------- Codex: a soft dot with two eyes, which keeps turning into another shape and colour ----------
+// A shape is how far its edge is from the middle, in RAYS directions, so any shape can turn into any other.
+// `d` says how far a point is from the edge (below 0: inside). `eyes`: x, y, half the distance between them, size, and the white around them.
+const RAYS = 60, soft = (k, ...d) => d.reduce((a, b) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k / 4 })
+const bar = (x, y, x1, y1, x2, y2, r) => { const u = x2 - x1, v = y2 - y1, t = Math.max(0, Math.min(1, ((x - x1) * u + (y - y1) * v) / (u * u + v * v || 1))); return Math.hypot(x - x1 - u * t, y - y1 - v * t) - r }
+const FORMS = [
+  { c: [47, 151, 255], eyes: [0, -.9, 1.75, .78, 0], d: (x, y) => soft(1.6, Math.hypot(x, y) - 4.6, ...[0, 1, 2, 3, 4, 5].map(i => Math.hypot(x - 4.1 * Math.sin(i * Math.PI / 3 + .25), y + 4.1 * Math.cos(i * Math.PI / 3 + .25)) - 2.35)) }, // a flower
+  { c: [150, 222, 52], eyes: [0, -4, 3.3, .98, 1.75], d: (x, y) => soft(1.5, bar(x, y, -2.6, 1.7, 2.6, 1.7, 4.5), Math.hypot(x - 3.3, y + 3.8) - 2.5, Math.hypot(x + 3.3, y + 3.8) - 2.5) }, // a frog
+  { c: [255, 200, 32], eyes: [0, .1, 1.6, .78, 0], d: (x, y) => { const f = Math.max(y - 3.4, Math.abs(x) * .87 - y * .5 - 2.3); return Math.min(f < 0 ? f : 9, bar(x, y, 0, -4, 4.4, 3.4, 0), bar(x, y, 0, -4, -4.4, 3.4, 0), bar(x, y, -4.4, 3.4, 4.4, 3.4, 0)) - 2.5 } }, // a triangle
+  { c: [240, 84, 200], eyes: [0, -1.5, 1.9, .82, 0], d: (x, y) => soft(1.2, bar(x, y, -3.1, -2.6, 0, 3.4, 3.1), bar(x, y, 3.1, -2.6, 0, 3.4, 3.1), Math.hypot(x, y - .7) - 4.55) }, // a heart
+  { c: [140, 112, 255], eyes: [0, -.6, 1.8, .82, 0], d: (x, y) => Math.hypot(x, y) - 6.1 }, // a round one
+].map(f => ({ ...f, edge: Array.from({ length: RAYS }, (_, i) => { const a = i / RAYS * 2 * Math.PI, x = Math.cos(a), y = Math.sin(a); let r = 10; while (r > 1 && f.d(x * r, y * r) > 0) r -= .02; return r }) }))
+const EACH = 2600, mix = (a, b, q) => a + (b - a) * q
+// The dot at time t: it rests in a shape, pulls itself together and springs into the next one. The colour never rests.
+const dotAt = t => {
+  const n = Math.floor(t / EACH), f = t / EACH - n, A = FORMS[n % FORMS.length], B = FORMS[(n + 1) % FORMS.length], p = Math.max(0, (f - .55) / .45)
+  const q = p ? 1 - Math.exp(-6.5 * p) * Math.cos(7.5 * p) * (1 - p) : 0, pull = Math.sin(Math.min(1, p * 2.2) * Math.PI) * .1, breath = Math.sin(t / 520) * .018, sx = 1 + pull + breath, sy = 1 - pull - breath, turn = Math.sin(t / 900) * .07 + Math.sin(p * Math.PI) * .12, c = Math.cos(turn), s = Math.sin(turn)
+  const at = (x, y) => [9 + (x * c - y * s) * sx, 5 + (x * s + y * c) * sy], pts = A.edge.map((r, i) => { const a = i / RAYS * 2 * Math.PI, k = mix(r, B.edge[i], q); return at(k * Math.cos(a), k * Math.sin(a)) }), mid = i => pts[i].map((v, j) => ((v + pts[(i + 1) % RAYS][j]) / 2).toFixed(2))
+  let path = `M${mid(RAYS - 1)}`; for (let i = 0; i < RAYS; i++) path += `Q${pts[i].map(v => v.toFixed(2))} ${mid(i)}`
+  const e = A.eyes.map((v, i) => mix(v, B.eyes[i], q)), look = Math.sin(t / 1700) * Math.sin(t / 610) * .55, z = t % 3700, shut = z < 150 ? .12 : p > 0 && p < .22 ? .35 : 1
+  return { path, colour: `rgb(${A.c.map((v, i) => Math.round(mix(v, B.c[i], f)))})`, eyes: [-1, 1].map(k => [...at(e[0] + k * e[2] + look, e[1]), e[3], e[3] * 1.4 * shut, ...at(e[0] + k * e[2] + look * .5, e[1]), Math.max(0, e[4])]) }
 }
 // One clock for all of them, so two on the page always look the same. It stops when none is left, and rests with the battery saver on.
-const live = new Set(); let tick = 0, odd = 0
-const drawDots = (s, t) => { const p = dotsAt(t); for (let i = 0; i < MANY; i++) { const c = s.children[i], d = p[i]; c.setAttribute('cx', d[0]); c.setAttribute('cy', d[1]); c.setAttribute('r', d[2]); c.setAttribute('fill', d[3]) } }
+const live = new Set(); let tick = 0, odd = 0, ids = 0
+const now = s => window.still?.() ? 0 : Date.now() % 13e7 * (s.classList.contains('type') ? 1.6 : 1), set = (n, o) => { for (const k in o) n.setAttribute(k, o[k]) }
+const drawDot = (s, t) => { const p = dotAt(t), [body, light, w1, w2, e1, e2] = s.dot; set(body, { d: p.path, fill: p.colour }); set(light, { d: p.path }); p.eyes.forEach(([x, y, rx, ry, wx, wy, w], i) => { set([w1, w2][i], { cx: wx.toFixed(2), cy: wy.toFixed(2), r: w.toFixed(2) }); set([e1, e2][i], { cx: x.toFixed(2), cy: y.toFixed(2), rx: rx.toFixed(2), ry: ry.toFixed(2) }) }) }
 const beat = () => {
   tick = 0; for (const s of live) if (!s.isConnected) live.delete(s)
   if (!live.size) return
-  if (odd ^= 1) { const rest = window.still?.() || document.documentElement.classList.contains('saver'); if (!rest) for (const s of live) drawDots(s, Date.now() % 1e8 * (s.classList.contains('type') ? 1.7 : 1)) }
+  if ((odd ^= 1) && !window.still?.() && !document.documentElement.classList.contains('saver')) for (const s of live) drawDot(s, now(s))
   tick = requestAnimationFrame(beat)
 }
 export function dotPet(s) {
-  for (let i = 0; i < MANY; i++) s.append(document.createElementNS('http://www.w3.org/2000/svg', 'circle'))
-  s.classList.add('dotty'); drawDots(s, window.still?.() ? 0 : Date.now() % 1e8 * (s.classList.contains('type') ? 1.7 : 1)); live.add(s); tick ||= requestAnimationFrame(beat); return s
+  const make = (n, o = {}, ...kids) => { const x = document.createElementNS('http://www.w3.org/2000/svg', n); set(x, o); x.append(...kids); return x }, id = 'dot' + ++ids
+  s.dot = [make('path'), make('path', { fill: `url(#${id})` }), make('circle', { fill: '#fff' }), make('circle', { fill: '#fff' }), make('ellipse', { fill: '#15131a' }), make('ellipse', { fill: '#15131a' })]
+  // Light from above left, a little shade below: that makes it look soft.
+  s.append(make('radialGradient', { id, cx: .36, cy: .24, r: .85 }, make('stop', { offset: 0, 'stop-color': '#fff', 'stop-opacity': .42 }), make('stop', { offset: .45, 'stop-color': '#fff', 'stop-opacity': .04 }), make('stop', { offset: 1, 'stop-color': '#000', 'stop-opacity': .2 })), ...s.dot)
+  s.classList.add('dotty'); drawDot(s, now(s)); live.add(s); tick ||= requestAnimationFrame(beat); return s
 }
