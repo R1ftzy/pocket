@@ -1839,25 +1839,31 @@ function keyboard(h, ride = RIDE) {
 let leaving = 0, waiting = null
 function afterKeys(f) {
   const small = document.body.classList.contains('kb'); if (!kbH && !small) return f(); if (waiting) return
-  const y = $('box').getBoundingClientRect().bottom, away = () => { clearTimeout(leaving); leaving = setTimeout(() => { leaving = 0; if (VK) keyboard(VK.boundingRect.height); else if (vv) fit() }, 700) }
+  const y = $('box').getBoundingClientRect().bottom, away = () => { clearTimeout(leaving); leaving = setTimeout(() => { leaving = 0; if (VK) keyboard(VK.boundingRect.height); if (vv) fit() }, 700) }
   document.activeElement?.blur()
-  if (kbH) { away(); lead = () => keyboard(0, FLOW); f(); lead = null; return }
-  if (innerHeight - vv.height > 140) { away(); lead = () => high(tall); f(); lead = null; return }          // iOS: the page was never made smaller
+  if (kbH) { away(); lead = () => { if (open0) high(open0); keyboard(0, FLOW) }; f(); lead = null; return }
+  if (innerHeight - vv.height > 140) { away(); lead = () => high(open0 || tall); f(); lead = null; return }          // iOS: the page was never made smaller
   // The browser makes the page larger again, a moment later. That is when it starts.
   const t = setTimeout(() => waiting?.(), 350); waiting = () => { clearTimeout(t); waiting = null; wasAt = y; f(); wasAt = null }
 }
 document.addEventListener('focusin', e => { if (leaving && /TEXTAREA|INPUT/.test(e.target.tagName)) { clearTimeout(leaving); leaving = 0 } })
 if (VK) { VK.overlaysContent = true; VK.addEventListener('geometrychange', () => keyboard(VK.boundingRect.height)) }
 // Elsewhere the page is made smaller by the browser; follow it once per frame, and only when it really changed.
-let tall = 0, vh = 0, fitAf = 0
+let tall = 0, vh = 0, fitAf = 0, open0 = 0          // open0: the height just before the keyboard came, which is where it goes back to
 const high = h => { vh = h; document.body.classList.remove('kb'); document.documentElement.style.setProperty('--vh', h + 'px'); scrollTo(0, 0) }
-const fit = () => { fitAf = 0; if (leaving) return; if (vv.scale > 1.01) return; const h = Math.round(vv.height); tall = Math.max(tall, h); document.body.classList.toggle('kb', !VK && matchMedia('(pointer:coarse)').matches && h < tall - 140 && /TEXTAREA|INPUT|IFRAME/.test(document.activeElement?.tagName)); if (h === vh) return; vh = h; document.documentElement.style.setProperty('--vh', h + 'px'); scrollTo(0, 0); if (stick) bottom(); if (!document.body.classList.contains('kb')) waiting?.() }
+// Some browsers put their own toolbar away while the keyboard is up, and bring it back later. The bar follows that too, softly when a panel is open.
+const fit = () => {
+  fitAf = 0; if (vv.scale > 1.01) return; const h = Math.round(vv.height), d = h - vh; if (leaving) return
+  if (vh && d && panel === 'bar' && !waiting && Math.abs(d) < 140 && !still()) $('box').animate([{ translate: `0 ${-d / ($('box').currentCSSZoom || 1)}px` }, { translate: '0 0' }], { ...FLOW, fill: 'none', composite: 'add' })
+  tall = Math.max(tall, h); document.body.classList.toggle('kb', !VK && matchMedia('(pointer:coarse)').matches && h < tall - 140 && /TEXTAREA|INPUT|IFRAME/.test(document.activeElement?.tagName)); if (!open0 || !kbH && !/TEXTAREA|INPUT|IFRAME/.test(document.activeElement?.tagName)) open0 = h
+  if (h === vh) return; vh = h; document.documentElement.style.setProperty('--vh', h + 'px'); scrollTo(0, 0); if (stick) bottom(); if (!document.body.classList.contains('kb')) waiting?.()
+}
 if (vv) { vv.addEventListener('resize', () => { fitAf ||= requestAnimationFrame(fit) }); fit() }
 
 const AG = agentPages({ face, el, btn, card, h3, req, toast, toggle, sheet, opt, shut, close, copyText, ago, setup: () => settings('agents') })
 M = more({ shape, hold, buzz, $, el, btn, icon, store, req, toast, toastDo, sheet, done, close, toggle, h3, card, line, segment, bar, clock, short, base, sizeOf, still, side, fill, openChat, newChat, openFiles, showFiles, settings, here, paint: () => paint(), mention: mention1,
   cwd: () => cwd, list: () => list, usage: () => homeUsage(true), keyboard: h => keyboard(h), online: async () => { for (let i = 0; i < 100 && !up; i++) await new Promise(r => setTimeout(r, 100)); return up }, filesOn: () => filesOn, filesAt: () => filesAt, filesBack: () => filesBack(), reloadFiles: () => filesOn || filesPos() === 'popup' && $('sheet').open ? filesSheet(filesAt, 'again') : 0, earlyFiles: () => { if (!filesOn && M.full()) filesSheet(cwd, 'early') } })
-addEventListener('orientationchange', () => { tall = 0 })
+addEventListener('orientationchange', () => { tall = open0 = 0 })
 // The chat runs on behind the header, so the header and the shade below it are one.
 { const h = document.querySelector('main>header'), n = $('net'), f = () => document.documentElement.style.setProperty('--head', h.offsetHeight + (n.hidden ? 0 : n.offsetHeight) + 'px'), o = new ResizeObserver(() => { f(); if (stick) bottom(); pin(); fitHome() }); o.observe(h); o.observe(n); f() }
 document.querySelector('footer').addEventListener('transitionend', e => { if (e.target.tagName === 'FOOTER') foot() })
