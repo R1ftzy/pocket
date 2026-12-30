@@ -57,19 +57,36 @@ let missing = [], agents = store.get('agents', []), hasClaude = true, agent = 'c
 const A = () => agent === 'claude' ? null : agents.find(a => a.id === agent) || { id: agent, name: agent, modes: [], models: [] }
 const who = () => A()?.name || 'Claude', agentName = k => agents.find(a => a.id === k)?.name || k
 const modes = () => A() ? Object.fromEntries(A().modes.map(m => [m.id, [m.name, m.say]])) : MODES
-const mods = () => { const a = A(); return a ? [{ value: 'default', name: 'Default', description: '', efforts: (a.models.find(m => m.def) || a.models[0])?.efforts || [] }, ...a.models] : models }
+const mods = () => { const a = A(); return a ? [{ value: 'default', name: 'Default', description: 'The agent’s own choice', efforts: (a.models.find(m => m.def) || a.models[0])?.efforts || [] }, ...a.models] : models }
 const keepPick = () => store.set('pick.' + agent, { mode: mode === 'bypassPermissions' ? 'default' : mode, model, effort })
 // The agent for new chats: the one you chose, if it is still here.
 const newAgent = () => { const k = store.get('agent', 'claude'); return k !== 'claude' && agents.some(a => a.id === k) ? k : !hasClaude && agents.length ? agents[0].id : 'claude' }
-// All agents in one row, on top of the model panel. One that is not installed is there too, and tells how to get it.
-function agentRow() {
-  const chip = (a, off) => { const b = el('button', { className: 'mini' + (off ? ' off' : ''), textContent: a.name, onclick: () => off ? getAgent(a) : useAgent(a.id) }); b.setAttribute('aria-pressed', a.id === agent); return b }
-  const old = panel && body().querySelector('.agrow')?.scrollLeft, r = el('div', { className: 'agrow' }, ...(hasClaude ? [chip({ id: 'claude', name: 'Claude' })] : []), ...agents.map(a => chip(a)), ...missing.map(a => chip(a, true)))
-  r.setAttribute('role', 'group'); r.setAttribute('aria-label', 'Agent'); requestAnimationFrame(() => { r.scrollLeft = old || 0; const on = r.querySelector('[aria-pressed=true]'); if (on && (on.offsetLeft < r.scrollLeft || on.offsetLeft + on.offsetWidth > r.scrollLeft + r.offsetWidth)) r.scrollLeft = on.offsetLeft - 12 }); return r
+// Each agent has a shape and a sign of its own. For Claude it is Clawd. Agents without a drawing get their first letter.
+const FACE = { codex: ['cookie6', 'M7.5 8l4 4-4 4M13.5 16h4'], gemini: ['clover8', 'M12 4.5c.6 4.6 2.9 6.9 7.5 7.5-4.6.6-6.9 2.9-7.5 7.5-.6-4.6-2.9-6.9-7.5-7.5 4.6-.6 6.9-2.9 7.5-7.5z', 1], cursor: ['pent', 'M8 6l9.5 6.2-4.3 1-2 4z', 1], opencode: ['gem', 'M9.5 7.5H7v9h2.5M14.5 7.5H17v9h-2.5'], qwen: ['cookie9'], copilot: ['oval'], goose: ['cookie12'], llama: ['cookie12'] }
+function face(k, pose = 'still') {
+  if (k === 'claude') return clawd(pose)
+  const [s, d, solid] = FACE[k] || ['cookie9'], n = shape(s, d ? icon(d) : agentName(k)[0].toUpperCase(), 'face ' + pose); if (solid) n.classList.add('solid'); n.dataset.id = k; n.setAttribute('aria-hidden', 'true'); return n
 }
+// The title of the model panel is the agent: the chosen one with its name, the others as their shapes beside it. The dashed
+// circle is an empty place, as in Settings: it adds one that is not on this machine yet.
+let facesWas = null
+function agentRow() {
+  const one = (a, on) => { const b = el('button', { className: 'ag', title: a.name, onclick: () => on && !A()?.signedOut ? 0 : useAgent(a.id) }, face(a.id), on ? el('b', { textContent: a.name }) : null); b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', a.name); b.k = a.id; return b }
+  const all = [...(hasClaude ? [{ id: 'claude', name: 'Claude' }] : []), ...agents], old = panel && body().parentElement.querySelector('.agrow')?.scrollLeft
+  const r = el('div', { className: 'agrow' }, ...all.map(a => one(a, a.id === agent))); r.setAttribute('role', 'group'); r.setAttribute('aria-label', 'Agent')
+  if (missing.length) { const b = el('button', { className: 'ag plus', title: 'Add an agent', onclick: addAgent }, el('i', {}, icon('M12 6.5v11M6.5 12h11'))); b.setAttribute('aria-label', 'Add an agent'); r.append(b) }
+  requestAnimationFrame(() => {
+    r.scrollLeft = old || 0; const on = r.querySelector('[aria-pressed=true]'), was = facesWas; facesWas = null; if (!on) return
+    if (on.offsetLeft + on.offsetWidth > r.scrollLeft + r.clientWidth || on.offsetLeft < r.scrollLeft) r.scrollTo({ left: on.offsetLeft - 8 })
+    // The name grows out of the new one while the old one closes to its shape.
+    if (was && !still()) for (const b of r.children) { const w = was.get(b.k); if (w && Math.abs(w - b.offsetWidth) > 1) b.animate([{ width: w + 'px' }, { width: b.offsetWidth + 'px' }], { duration: 420, easing: 'cubic-bezier(.32,.72,0,1)' }); if (b === on) b.querySelector('b').animate([{ opacity: 0 }, { opacity: 0, offset: .3 }, { opacity: 1 }], { duration: 420 }) }
+  }); return r
+}
+const addAgent = () => sheet('Add an agent', el('div', { className: 'aglist' }, ...missing.map(a => el('button', { onclick: () => getAgent(a) }, face(a.id), el('span', {}, el('b', { textContent: a.name }), el('small', { textContent: a.id === 'llama' ? 'A model on your own machine' : a.npm ? 'Installs with one tap' : `From ${a.site}` }))))), btn('sec', 'Back', () => modelSheet(true)))
 // A chat stays with its agent, so another agent means a new chat in the same folder. What you typed stays.
 function useAgent(k) {
   if (k === agent) { if (A()) probe(); return }
+  facesWas = new Map([...document.querySelectorAll('.agrow .ag')].map(b => [b.k, b.offsetWidth]))
   store.set('agent', k); if (id) { const text = T.value; store.set('cwd', short(cwd)); newChat(); if (text && !T.value) { T.value = text; grow() } toast(`New chat with ${agentName(k).replace('claude', 'Claude')}`) } else { agent = k; picked = false; picks(); commands = []; matchVs(); probe(); hello(); }
   paint(); modelSheet(true)
 }
@@ -77,7 +94,7 @@ const inTerm = (a, what) => { close(); M.newTerm({ agent: a.id, what }) }
 function getAgent(a) {
   if (a.id === 'llama') { close(); return settings('agents') }
   sheet(a.name, el('p', { textContent: a.npm ? 'It is not on this machine yet. Pocket opens a terminal and installs it for your user with npm. Then come back here and tap it.' : `It is not on this machine yet. Install it from ${a.site || 'its website'}, then come back here.` }),
-    a.npm ? btn('pri', 'Install', () => inTerm(a, 'install')) : null, btn('sec', 'Back', () => modelSheet(true)))
+    a.npm ? btn('pri', 'Install', () => inTerm(a, 'install')) : null, btn('sec', 'Back', addAgent))
 }
 const agentSheet = () => AG.choose([...(hasClaude ? [{ id: 'claude', name: 'Claude Code' }] : []), ...agents], agent, k => { store.set('agent', k); if (!id) newChat(false) })
 
@@ -137,7 +154,7 @@ const on = {
   models(m) { models = withOld(m.models); store.set('models', models); matchVs(); paint() },
   vscode(m) { vs = m.vscode; vsAt = m.at; matchVs(); paint() },
   agents(m) { const was = newAgent(); const mine = JSON.stringify(A()), row = JSON.stringify([agents.map(a => a.id), missing]); agents = m.agents; missing = m.missing || []; hasClaude = m.claude; store.set('agents', agents); if (!id && was !== newAgent() && !$('text').value) newChat(false); else { drawList(); if (!id) hello(); paint() }
-    if (panel && body().querySelector('.agrow') && (JSON.stringify(A()) !== mine || JSON.stringify([agents.map(a => a.id), missing]) !== row)) modelSheet(true) },
+    if (panel && document.querySelector('.agrow')?.isConnected && (JSON.stringify(A()) !== mine || JSON.stringify([agents.map(a => a.id), missing]) !== row)) modelSheet(true) },
   open(m) {
     if (pending && !id) { id = m.id; history.replaceState({ chat: 1 }, '', '#' + id) }
     else if (m.id !== id && !pending) return
@@ -369,8 +386,8 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); askInstall = 
 addEventListener('appinstalled', () => { askInstall = null; store.set('pinned', true); drawHome() })
 function hello() {
   const h = new Date().getHours()
-  $('log').replaceChildren(el('div', { className: 'hello' }, el('div', { className: 'hi' }, clawd('stand'), el('h1', { textContent: h < 5 ? 'Up late?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening' })),
-    el('button', { className: 'where', onclick: pickFolder }, el('small', { textContent: 'New chats start in' }), short(cwd)), agents.length ? el('button', { className: 'where', onclick: agentSheet }, el('small', { textContent: 'With' }), A() ? who() : 'Claude Code') : null, el('div', { id: 'homeIn' })))
+  $('log').replaceChildren(el('div', { className: 'hello' }, el('div', { className: 'hi' }, face(agent, 'stand'), el('h1', { textContent: h < 5 ? 'Up late?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening' })),
+    el('div', { className: 'wpipe' }, el('button', { className: 'where', onclick: pickFolder }, el('small', { textContent: 'New chats start in' }), short(cwd)), agents.length ? el('button', { className: 'where wag', onclick: agentSheet, ariaLabel: `Agent: ${who()}` }, face(agent), el('span', {}, el('small', { textContent: 'With' }), who())) : null), el('div', { id: 'homeIn' })))
   $('live').replaceChildren(); tail(); drawHome(); stick = false; $('scroll').scrollTop = 0; homeUsage()
 }
 const idOf = (id, ...a) => { const n = el(...a); n.dataset.id = id; return n }
@@ -594,9 +611,9 @@ function sheet(t, ...kids) {
   menuDraw = null; kids = kids.filter(Boolean); closing = false
   if (inBar || panel === 'bar') {
     const same = panel === 'bar' && $('dockhead').dataset.t === t, x = el('button', { className: 'ic', onclick: close }, icon('M6 6l12 12M18 6L6 18')); x.setAttribute('aria-label', 'Close')
-    const find = kids.filter(k => k.matches('.find')), rest = kids.filter(k => !find.includes(k) && !k.shut)
+    const find = kids.filter(k => k.matches('.find')), top = kids.find(k => k.matches('.agrow')), rest = kids.filter(k => k !== top && !find.includes(k) && !k.shut)
     panel = 'bar'; unfade(); $('dock').classList.remove('out')
-    flow(() => { $('cmds').hidden = true; $('dock').hidden = false; $('dockhead').dataset.t = t; $('dockhead').replaceChildren(el('div', { className: 'dt' }, el('h2', { textContent: t }), x), ...find); $('dockin').replaceChildren(...rest); if (!same) { $('dockin').scrollTop = 0; $('dock').classList.remove('in'); void $('dock').offsetWidth; $('dock').classList.add('in') } })
+    flow(() => { $('cmds').hidden = true; $('dock').hidden = false; $('dockhead').dataset.t = t; $('dockhead').replaceChildren(el('div', { className: 'dt' + (top ? ' ags' : '') }, el('h2', { textContent: t }), ...(top ? [top] : []), x), ...find); $('dockin').replaceChildren(...rest); if (!same) { $('dockin').scrollTop = 0; $('dock').classList.remove('in'); void $('dock').offsetWidth; $('dock').classList.add('in') } })
     document.body.classList.add('docked')
   } else {
     panel = 'page'; $('sheetin').replaceChildren(el('h2', { textContent: t }), ...kids); if (!$('sheet').open) { $('sheet').showModal(); document.activeElement?.blur() } $('sheet').scrollTop = 0
@@ -685,7 +702,7 @@ function wheel(l) {
     const x = l[mod(Math.round(p))], s = x.ends ? `Older model. ${x.description}` : x.value.startsWith('claude-') ? 'Older model' : x.description; if (about.textContent !== s) about.textContent = s }
   const rest = () => { if (!w.offsetHeight) return; const i = Math.round(w.scrollTop / H), c = N + mod(i); if (i !== c && !held) { w.scrollTop += (c - i) * H; turn() } }
   let was = -1, held = false; w.ontouchstart = () => { held = true }; w.ontouchend = w.ontouchcancel = () => { held = false; clearTimeout(t); t = setTimeout(end, 160) }
-  const end = () => { rest(); if (pick && pick.value !== l[at()].value) tune({ model: pick.value }) }; let pick = null
+  const end = () => { rest(); if (pick && pick.value !== l[at()].value) tune({ model: pick.value === 'default' ? '' : pick.value }) }; let pick = null
   // A closed panel scrolls back to its start by itself; that is not a choice.
   w.onscroll = () => { if (!set || !w.offsetHeight || !panel) return; turn(); const i = Math.round(w.scrollTop / H); pick = l[mod(i)]; if (i !== was) buzz(12); was = i; clearTimeout(t); t = setTimeout(end, 160) }
   w.onkeydown = e => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d) { e.preventDefault(); to(Math.round(w.scrollTop / H) + d) } }
@@ -694,7 +711,7 @@ function wheel(l) {
 // With the wheel both switches are always there, so the panel keeps its height from model to model.
 const modelPair = m => [toggle('Fast', '', !!m?.fast && fast, v => tune({ fast: v }), !m?.fast), toggle('Thinking', '', think, v => tune({ think: v }), !m?.thinkOff)]
 const modelOpts = m => A() ? [] : M.isApp() ? modelPair(m) : [m?.fast ? toggle('Fast mode', fast && st.live && st.fastState === 'off' ? 'Requested, but Claude Code reports it is off for this chat' : 'Faster replies at a higher usage cost', fast, v => tune({ fast: v })) : null, m?.thinkOff ? toggle('Thinking', 'Claude thinks before it replies', think, v => tune({ think: v })) : null].filter(Boolean)
-const thinkPart = m => m?.efforts.length > (A() ? 1 : 0) ? effortBar(m) : el('p', { className: 'hint think-none', textContent: 'This model has no effort setting.' })
+const thinkPart = m => m?.efforts.length > (A() ? 1 : 0) ? effortBar(m) : el('p', { className: 'hint think-none', textContent: 'This model has no effort setting.', hidden: !!A() })
 // With the wheel, the open panel stays as it is: only what depends on the model changes. A slider in your hand is never replaced.
 function modelPatch() {
   const b = panel && body(), w = b?.querySelector('.wheel'), old = b?.querySelector('.think-set,.think-none'), opts = b?.querySelector('.mopts'); if (!w || !old || !opts) return false
@@ -703,15 +720,15 @@ function modelPatch() {
 }
 function modelSheet(anew) {
   if (anew !== true && M.isApp() && modelPatch()) return
-  if (!panel || !body().querySelector('.agrow')) req('agents').catch(() => {})          // one may have been installed or signed in to since
+  if (!panel || !document.querySelector('.agrow')) req('agents').catch(() => {})          // one may have been installed or signed in to since
   if (A()?.signedOut) return sheet('Model', agentRow(), el('p', { textContent: `${who()} is on this machine, but not signed in. Sign in once in the terminal, then come back and tap ${who()} again.` }), btn('pri', 'Sign in', () => inTerm(A(), 'login')), shut())
   if (A() && !A().models.length) return sheet('Model', agentRow(), el('p', { textContent: `${who()} tells its models once a chat with it has started. Until then it uses its own default.` }), shut())
-  const models = mods(), wheels = M.isApp() && !A()
+  const models = mods(), wheels = M.isApp() && (!A() || models.length > 2 && models.length <= 40)
   if (!models.length) { probe(); return sheet('Model', agentRow(), el('p', { textContent: 'Loading models… Try again in a moment.' }), shut()) }
   const open = panel && body().querySelector('.models'), top = open ? scroller().scrollTop : 0, was = open && body().querySelector('details')?.open, m = info(model)
   const row = x => { const v = x.value === 'default' ? '' : x.value, b = keepOpen(x.name, x.description, v === model, () => tune({ model: v })); if (x.full) b.append(el('em', { textContent: x.full })); return b }
   const more = A() ? [] : models.filter(x => x.value.startsWith('claude-')), d = el('details', { open: was ?? true }, el('summary', {}, el('span', { textContent: `Older models (${more.length})` })), ...more.map(row))
-  sheet('Model', agentRow(), thinkPart(m), wheels ? wheel(models.filter(x => x.value !== 'default')) : null, el('div', { className: 'models' }, ...(wheels ? [] : [...models.filter(x => !more.includes(x)).map(row), more.length ? d : null])),
+  sheet('Model', agentRow(), thinkPart(m), wheels ? wheel(A() ? models : models.filter(x => x.value !== 'default')) : null, el('div', { className: 'models' }, ...(wheels ? [] : [...models.filter(x => !more.includes(x)).map(row), more.length ? d : null])),
     el('div', { className: 'mopts' }, ...modelOpts(m)),
     matching() && !A() && !M.isApp() ? el('p', { className: 'hint', textContent: 'Changes here apply to this chat. New chats use the model set in VS Code.' }) : null, done())
   scroller().scrollTop = top
@@ -1507,7 +1524,7 @@ function actions() {
     ['Chat', 'New chat', 'Start in the same folder', () => { store.set('cwd', short(cwd)); newChat() }, 1], ['Chat', 'Rewind', 'Go back to an earlier message', rewindList, c], ['Chat', 'Copy this chat', 'Continue in a copy, keep the original', () => forkAt(), c],
     ['Chat', 'Side question', 'Ask without adding to the chat', sideSheet, c], ['Chat', 'Find in this chat', '', findSheet, c], ['Chat', 'Files changed', `Every edit ${who()} made in this chat`, changesSheet, c], ['Chat', 'Bookmarks', '', marksSheet, c],
     ['Chat', 'Tasks and agents', 'See, stop, or move work to the background', tasksSheet, c], ['Chat', 'Copy last reply', '', () => { const l = [...$('log').querySelectorAll('.acts button')].filter(b => b.mark).pop(); l ? copyText(l.mark) : toast('No reply yet') }, c], ['Chat', 'Share chat', 'A read-only page for other people', () => shareChat(id), c], ['Chat', 'Export', 'Save or share as a text file', exportChat, c],
-    ['Model', 'Model and effort', $('model').textContent, modelSheet, 1], ['Model', 'Permissions', modes()[mode]?.[0] || mode, modeSheet, 1], ['Model', 'Output style', 'How Claude writes its replies', styleSheet, 1], ['Model', 'Context', 'What fills the context window', contextSheet, c], ['Model', 'Compact', 'Summarize older messages to free space', () => { T.value.trim() ? toast('Send or clear your message first') : go({ t: 'send', id, cwd, text: '/compact', mode, model, effort, fast, think, images: [] }) }, c],
+    ['Model', 'Model and effort', $('model').title, modelSheet, 1], ['Model', 'Permissions', modes()[mode]?.[0] || mode, modeSheet, 1], ['Model', 'Output style', 'How Claude writes its replies', styleSheet, 1], ['Model', 'Context', 'What fills the context window', contextSheet, c], ['Model', 'Compact', 'Summarize older messages to free space', () => { T.value.trim() ? toast('Send or clear your message first') : go({ t: 'send', id, cwd, text: '/compact', mode, model, effort, fast, think, images: [] }) }, c],
     ['Setup', 'Stats', 'Costs, usage and system', () => M.openStats(), 1], ['Setup', 'Account and usage', 'Plan limits and version', usageSheet, 1], ['Setup', 'Connectors', 'MCP servers and claude.ai connectors', () => settings('connectors'), 1], ['Setup', 'Instructions and memory', 'CLAUDE.md and saved notes', memorySheet, 1], ['Setup', 'Permission rules and hooks', '', rulesSheet, 1],
     ['Pocket', 'Settings', 'Themes, colours, fonts, layout', () => settings(), 1], ['Pocket', 'Notifications', nameOf(LEVELS, level()), () => settings('alerts'), 1],
     ['Pocket', 'Agents', 'Codex, Gemini, llama.cpp and others', () => settings('agents'), 1], ['Pocket', 'Devices', 'Pair a phone with a QR code', () => settings('devices'), 1]]
@@ -1721,8 +1738,8 @@ function chatSheet(s) {
 function paintWork() {
   $('work').hidden = !st.busy || asks.length > 0 || (partial?.k === 'text' && partial.text)
   const q = where && !st.live && st.queued || 0; $('queued').hidden = !q; $('queued').textContent = q ? `${q} message${q > 1 ? 's' : ''} queued in ${where}. The text shows here when Claude picks ${q > 1 ? 'them' : 'it'} up.` : ''
-  $('work').classList.toggle('thinking', partial?.k === 'think'); const pose = partial?.k === 'think' ? 'stand' : 'type', c = $('work').querySelector('.clawd')
-  if (!c.classList.contains(pose)) c.replaceWith(clawd(pose))
+  $('work').classList.toggle('thinking', partial?.k === 'think'); const pose = partial?.k === 'think' ? 'stand' : 'type', c = $('work').firstElementChild
+  if (!c.classList.contains(pose) || (c.dataset.id || 'claude') !== agent) c.replaceWith(face(agent, pose))
   $('work').querySelector('em').textContent = where && !st.live ? `Working in ${where}…` : partial?.k === 'think' ? 'Thinking…' : 'Working…'
 }
 // A double tick when Claude finishes in the chat you are looking at.
@@ -1736,7 +1753,7 @@ function paint() { wake(); pulse();
   $('title').children[1].textContent = (id && where ? `Open in ${where} · ` : st.tasks ? `${st.tasks} in background · ` : st.percent >= 50 ? `${Math.round(st.percent)}% of context used · ` : '') + short(cwd)
   $('sug').hidden = !(st.suggestion && st.live && !st.busy && !has && !asks.length); if ($('sug').lastElementChild.textContent !== (st.suggestion || '')) $('sug').lastElementChild.textContent = st.suggestion || ''
   $('mode').textContent = modes()[mode]?.[0] || mode; $('mode').classList.toggle('danger', mode === 'bypassPermissions')
-  const cur = info(model); $('model').textContent = [cur?.value === 'default' ? cur.description.split(' · ')[0] || 'Default' : cur?.name || model && nice(model) || 'Default', effort && (!cur && model || cur?.efforts?.includes(effort)) ? EFFORT[effort] || effort : '', fast && cur?.fast ? 'Fast' : ''].filter(Boolean).join(' · ')
+  const cur = info(model), says = [cur?.value === 'default' ? A() ? 'Default' : cur.description.split(' · ')[0] || 'Default' : cur?.name || model && nice(model) || 'Default', effort && (!cur && model || cur?.efforts?.includes(effort)) ? EFFORT[effort] || effort : '', fast && cur?.fast ? 'Fast' : ''].filter(Boolean).join(' · '), M1 = $('model'); if (M1.title !== says || M1.k !== agent) { M1.title = says; M1.k = agent; M1.replaceChildren(...(A() ? [face(agent)] : []), says) }
   T.placeholder = `Message ${A() ? who() : 'Claude Code'}`
   $('send').disabled = !up || !has || !!pending
   $('stop').hidden = !(st.busy && st.live); $('send').hidden = !$('stop').hidden && !has
@@ -1762,7 +1779,7 @@ let tall = 0, vh = 0, fitAf = 0
 const fit = () => { fitAf = 0; if (vv.scale > 1.01) return; const h = Math.round(vv.height); tall = Math.max(tall, h); document.body.classList.toggle('kb', !VK && matchMedia('(pointer:coarse)').matches && h < tall - 140 && /TEXTAREA|INPUT|IFRAME/.test(document.activeElement?.tagName)); if (h === vh) return; vh = h; document.documentElement.style.setProperty('--vh', h + 'px'); scrollTo(0, 0); if (stick) bottom() }
 if (vv) { vv.addEventListener('resize', () => { fitAf ||= requestAnimationFrame(fit) }); fit() }
 
-const AG = agentPages({ el, btn, card, h3, req, toast, toggle, sheet, opt, shut, close, copyText, ago, setup: () => settings('agents') })
+const AG = agentPages({ face, el, btn, card, h3, req, toast, toggle, sheet, opt, shut, close, copyText, ago, setup: () => settings('agents') })
 M = more({ shape, hold, buzz, $, el, btn, icon, store, req, toast, toastDo, sheet, done, close, toggle, h3, card, line, segment, bar, clock, short, base, sizeOf, still, side, fill, openChat, newChat, openFiles, showFiles, settings, here, paint: () => paint(), mention: mention1,
   cwd: () => cwd, list: () => list, usage: () => homeUsage(true), keyboard: h => keyboard(h), online: async () => { for (let i = 0; i < 100 && !up; i++) await new Promise(r => setTimeout(r, 100)); return up }, filesOn: () => filesOn, filesAt: () => filesAt, filesBack: () => filesBack(), reloadFiles: () => filesOn || filesPos() === 'popup' && $('sheet').open ? filesSheet(filesAt, 'again') : 0, earlyFiles: () => { if (!filesOn && M.full()) filesSheet(cwd, 'early') } })
 addEventListener('orientationchange', () => { tall = 0 })

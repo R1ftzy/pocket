@@ -56,7 +56,7 @@ del,ins{display:block;text-decoration:none}del{background:var(--rb);color:var(--
 .more{display:block;margin:4px auto 12px;color:var(--dim);font-size:14px;padding:10px 14px}
 #work{position:relative;display:flex;align-items:center;gap:10px;color:var(--dim);font-size:14px;margin-top:14px;padding-bottom:9px;width:fit-content}#work em{font-style:normal;background:linear-gradient(100deg,var(--dim) 35%,var(--ink) 50%,var(--dim) 65%) 0 0/250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:sheen 2.2s linear infinite}
 @keyframes sheen{from{background-position:125% 0}to{background-position:-25% 0}}
-#work>i{position:absolute;left:0;right:0;bottom:0;height:3px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--acc),transparent) 0 0/45% 100% no-repeat var(--user);opacity:0;transition:opacity .25s;}#work.thinking>i{opacity:1;animation:slide 1.5s var(--ease) infinite alternate}@keyframes slide{from{background-position:-20% 0}to{background-position:120% 0}}
+#work>i:not(.face){position:absolute;left:0;right:0;bottom:0;height:3px;border-radius:2px;background:linear-gradient(90deg,transparent,var(--acc),transparent) 0 0/45% 100% no-repeat var(--user);opacity:0;transition:opacity .25s;}#work.thinking>i:not(.face){opacity:1;animation:slide 1.5s var(--ease) infinite alternate}@keyframes slide{from{background-position:-20% 0}to{background-position:120% 0}}
 #queued{color:var(--dim);font-size:14px;border:1px dashed var(--line);border-radius:var(--s);padding:9px 12px;margin:14px 0 0 auto;width:fit-content;max-width:86%}
 #work .clawd{width:36px;height:28px}
 
@@ -80,7 +80,7 @@ textarea::placeholder,input::placeholder{color:var(--dim);opacity:1}
 .chip{font-size:13px;color:var(--dim);padding:0 9px;min-height:40px;border-radius:var(--s);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 #mode{flex:none}.row .ic{width:40px}
 #sug{display:block;width:100%;padding:8px 14px 10px;min-height:44px;color:var(--ink);overflow-wrap:anywhere}#sug small{display:block;color:var(--dim);font-size:12px}#sug:active{background:var(--user);border-radius:var(--s)}
-:is(#bell,#statb,#termb),#gear{display:flex;align-items:center;gap:10px;flex:none}:is(#bell,#statb,#termb){margin-top:6px}:is(#bell,#statb,#termb) span,#gear span{flex:1}#gear{margin:4px 0 calc(env(safe-area-inset-bottom) + 10px)}.solid{fill:currentColor;stroke:none}
+:is(#bell,#statb,:is(#termb,#devb)),#gear{display:flex;align-items:center;gap:10px;flex:none}:is(#bell,#statb,:is(#termb,#devb)){margin-top:6px}:is(#bell,#statb,:is(#termb,#devb)) span,#gear span{flex:1}#gear{margin:4px 0 calc(env(safe-area-inset-bottom) + 10px)}.solid{fill:currentColor;stroke:none}
 .seg{display:flex;flex-wrap:wrap;gap:6px}.seg .opt{flex:1 1 28%;width:auto;margin:0;text-align:center;padding:8px 4px}
 :is(#sheet,#dock) h3{font-size:14px;font-weight:600;margin:18px 0 8px}:is(#sheet,#dock) details{margin:0}:is(#sheet,#dock) summary{min-height:44px}
 .opt em{font:12px var(--mono);color:var(--dim);display:block}
@@ -186,7 +186,7 @@ footer{padding:16px var(--g) calc(env(safe-area-inset-bottom) + var(--g))}
 .think-set{padding:0 0 8px}.eh{padding:0 var(--i);min-height:52px}.eff{margin:8px 0}.ends{padding:0 var(--i)}
 #cmds{margin-bottom:8px;padding-bottom:8px}.card{padding:16px;margin-bottom:8px}.card h2{margin-bottom:8px}.card p{margin-bottom:12px}.btns{margin-top:12px}
 #sug{padding:8px calc(var(--i) + 8px) 12px}
-#drawer{padding:calc(env(safe-area-inset-top) + var(--g)) var(--g) 0}.dhead{padding:0 0 12px var(--i)}#search{padding:10px var(--i)}:is(#bell,#statb,#termb){margin-top:8px}:is(#bell,#statb,#termb),#gear{gap:12px}
+#drawer{padding:calc(env(safe-area-inset-top) + var(--g)) var(--g) 0}.dhead{padding:0 0 12px var(--i)}#search{padding:10px var(--i)}:is(#bell,#statb,:is(#termb,#devb)){margin-top:8px}:is(#bell,#statb,:is(#termb,#devb)),#gear{gap:12px}
 #list{margin:0 calc(var(--g)*-1);padding:0 var(--g) 8px}#list h3{margin:16px var(--i) 4px}#gear{margin:8px 0 calc(env(safe-area-inset-bottom) + var(--g))}
 #files{padding-top:calc(env(safe-area-inset-top) + 8px)}#filesin{padding:0 var(--g) calc(env(safe-area-inset-bottom) + var(--g))}#filesin .sh{margin:0}.sh h2{padding-left:var(--i)}
 #filesin .roll{margin:0 calc(var(--g)*-1);padding:0 var(--g) 8px}.tree{margin:0}.crumbs{margin:0 0 8px;padding:0 6px}.crumbs button,.crumbs b{min-height:32px;display:inline-flex;align-items:center}#filesin>.tog{padding:8px var(--i);margin-bottom:4px}
@@ -467,7 +467,7 @@ body main>#statv.join{display:flex!important;position:absolute;inset:0;margin:0;
 /* taps are left alone here: switching them off restyles every message */
 body main>#scroll.leave{pointer-events:auto}
 /* at rest: no light that moves without end */
-.calm #work em{animation:none;background:none;color:var(--dim)}.calm #work>i{animation:none!important;background-position:50% 0}.calm .eff :is(.flow,.sheen,.halo,.sparks b,.thumb::before){animation-play-state:paused}.calm .eff .thumb::before{animation:none}
+.calm #work em{animation:none;background:none;color:var(--dim)}.calm #work>i:not(.face){animation:none!important;background-position:50% 0}.calm .eff :is(.flow,.sheen,.halo,.sparks b,.thumb::before){animation-play-state:paused}.calm .eff .thumb::before{animation:none}
 /* battery saver: solid surfaces instead of glass */
 .saver *,.saver ::before,.saver ::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 :root.saver{--ga:93%!important}:root.saver[data-style=r1ytm]{--ga:100%!important}:root.saver[data-glass][data-theme=light]{--ga:80%!important}.saver .user{background:var(--user)}
@@ -639,4 +639,17 @@ main>footer::before{top:-32px;background:linear-gradient(transparent,color-mix(i
 
 /* agents and devices */
 .agp input{width:100%;margin:6px 0;padding:10px 12px;font:inherit;color:inherit;background:var(--bg,transparent);border:1px solid var(--line);border-radius:12px}.paircode{display:grid;justify-items:center;gap:8px;text-align:center;padding:4px 0}.paircode:empty{display:none}.paircode img{width:min(260px,100%);border-radius:14px}.paircode p{margin:0;font-size:14px;color:var(--dim)}.paircode code{font-family:var(--mono,monospace);overflow-wrap:anywhere;user-select:all}
-.agrow{display:flex;gap:8px;overflow-x:auto;position:relative;margin:0 0 12px;padding:2px;scrollbar-width:none;touch-action:pan-x}.agrow::-webkit-scrollbar{display:none}.agrow .mini{flex:none;min-height:44px;padding:0 16px;border-radius:22px;font-size:15px;white-space:nowrap}.agrow .mini[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:transparent}.agrow .off{opacity:.55}
+/* the shape of an agent; Clawd is Claude's */
+.face{width:34px;height:34px;font-size:15px;--mc:color-mix(in srgb,var(--ink) 13%,transparent);--mi:var(--ink)}.face svg{display:block;width:20px;height:20px;stroke-width:2.2}.face.solid svg{fill:currentColor;stroke-width:1}.clawd.still *{animation:none}
+.hi .face{width:64px;height:64px;font-size:28px;--mc:var(--acc);--mi:var(--on)}.hi .face svg{width:36px;height:36px}.hi .face::before{animation:turn 48s linear infinite}
+#work .face{width:30px;height:30px;font-size:13px;--mc:var(--acc);--mi:var(--on)}#work .face svg{width:17px;height:17px}#work .face.type::before{animation:turn 6s linear infinite}#work .face.stand::before{animation:turn 16s linear infinite}
+#model:has(.face){display:flex;align-items:center;gap:6px}#model .face{width:20px;height:20px;font-size:10px}#model .face svg{width:13px;height:13px;stroke-width:2.6}
+/* the agents, as the title of the model panel */
+.dt.ags h2{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.dt.ags{gap:4px;min-height:48px}.agrow{flex:1;min-width:0;display:flex;align-items:center;gap:2px;overflow-x:auto;scrollbar-width:none;position:relative}.agrow::-webkit-scrollbar{display:none}
+.ag{flex:none;display:flex;align-items:center;justify-content:center;gap:9px;height:44px;min-width:44px;padding:0 5px;border-radius:22px;overflow:hidden;white-space:nowrap;transition:background-color .25s,transform .2s var(--ease)}.ag:active{transform:scale(.95)}.ag:active .face::before{clip-path:var(--m-sunny)}.ag b{font:600 16px var(--sans)}.ag .clawd{width:31px;height:24px;margin:0 2px}
+.ag[aria-pressed=true]{justify-content:flex-start;padding:0 16px 0 6px;background:color-mix(in srgb,var(--ink) 9%,transparent)}.ag[aria-pressed=true] .face{--mc:var(--acc);--mi:var(--on)}.ag[aria-pressed=false] .clawd{opacity:.75}
+.ag.plus i{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;border:1.5px dashed color-mix(in srgb,var(--ink) 32%,transparent);color:var(--dim)}.ag.plus svg{width:18px;height:18px}
+/* a list of agents: one shape, in slices */
+.aglist{display:grid;gap:4px;margin:4px 0 12px}.aglist button{display:flex;align-items:center;gap:14px;min-height:58px;padding:8px 16px;border-radius:9px;background:color-mix(in srgb,var(--ink) 7%,transparent);transition:background-color .2s,transform .2s var(--ease)}.aglist button:first-child{border-top-left-radius:26px;border-top-right-radius:26px}.aglist button:last-child{border-bottom-left-radius:26px;border-bottom-right-radius:26px}.aglist button:active{transform:scale(.985)}.aglist button:active .face::before{clip-path:var(--m-sunny)}.aglist :is(b,small){display:block}.aglist b{font:550 16px/1.3 var(--sans)}.aglist small{color:var(--dim);font-size:13px}.aglist [aria-pressed=true]{background:color-mix(in srgb,var(--acc) 26%,transparent)}.aglist [aria-pressed=true] .face{--mc:var(--acc);--mi:var(--on)}.aglist .clawd{width:34px;height:27px}
+/* home: where and with whom, one shape cut in two */
+.wpipe{display:flex;gap:5px;align-self:stretch}.wpipe .where{flex:1;min-width:0;margin:0!important}.wpipe .where:not(:only-child):first-child{border-radius:28px 9px 9px 28px;padding-left:22px}.wpipe .wag{flex:0 1 auto;display:flex;align-items:center;gap:12px;border-radius:9px 28px 28px 9px;padding:10px 20px 10px 14px}.wag span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

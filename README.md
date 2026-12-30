@@ -82,7 +82,7 @@ At the end the installer offers to turn on a tunnel and shows a QR code for your
 | llama.cpp | the chat API of `llama-server` | nothing |
 
 ACP is the [Agent Client Protocol](https://agentclientprotocol.com). Pocket finds the installed agents by itself. Choose one on the home page,
-under **With**, or in the row at the top of the model panel, which also installs and signs in to agents. A chat stays with the agent it was started with.
+under **With**, or at the top of the model panel, where the dashed circle adds an agent that is not installed yet. A chat stays with the agent it was started with.
 
 **llama.cpp.** Start a server with a model that can call tools: `llama-server -m model.gguf --jinja`. Pocket looks at `http://127.0.0.1:8080`;
 for another address use Settings, Agents, or `pocket llama URL`. The model gets tools to read, search and edit files and to run commands.

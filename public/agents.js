@@ -1,6 +1,6 @@
 // The agents other than Claude Code, and the devices that may open Pocket from outside.
 export default P => {
-  const { el, btn, card, h3, req, toast, toggle, sheet, opt, shut, close, copyText, ago } = P
+  const { face, el, btn, card, h3, req, toast, toggle, sheet, opt, shut, close, copyText, ago } = P
   const say = t => el('p', { className: 'hint', textContent: t }), icon1 = (t, d) => el('span', { className: 'lbl' }, t, d ? el('small', { textContent: d }) : null)
   const field = (label, props) => { const i = el('input', { autocapitalize: 'off', spellcheck: false, autocomplete: 'off', placeholder: label, ...props }); i.setAttribute('aria-label', label); return i }
   // A page that loads by itself and can be drawn again.
@@ -9,14 +9,14 @@ export default P => {
 
   // ---------- which agent a new chat uses ----------
   function choose(all, now, pick) {
-    sheet('Agent', ...all.map(a => opt(a.name, a.signedOut ? `Not signed in. Run in a terminal: ${a.login}` : a.id === 'llama' ? 'A model on your own machine' : '', a.id === now, () => pick(a.id))),
+    sheet('Agent', el('div', { className: 'aglist' }, ...all.map(a => { const b = el('button', { onclick: () => { close(); pick(a.id) } }, face(a.id), el('span', {}, el('b', { textContent: a.name }), a.signedOut ? el('small', { textContent: 'Not signed in yet' }) : a.id === 'llama' ? el('small', { textContent: 'A model on your own machine' }) : null)); b.setAttribute('aria-pressed', a.id === now); return b })),
       say('This is for new chats. A chat stays with the agent it was started with.'), btn('sec', 'Set up agents', () => { close(); P.setup() }), shut())
   }
   const agents = () => live(async function draw(put) {
     const r = await req('agents'), url = field('http://127.0.0.1:8080', { value: r.llama.url, inputMode: 'url' }), key = field('API key, if it has one', { type: 'password' })
     if (r.llama.key) key.placeholder = 'A key is saved. Leave empty to remove it'
     const keep = btn('mini', 'Save', () => busy(keep, 'Saving…', async () => { await req('llama', { url: url.value, key: key.value }); await draw(put); toast('Saved') }))
-    put(h3('On this machine'), card(...(r.agents.length ? r.agents.map(a => el('div', { className: 'line' }, icon1(a.name, a.signedOut ? `Not signed in. Run in a terminal: ${a.login}` : a.models.length ? `${a.models.length} model${a.models.length > 1 ? 's' : ''}` : 'Ready'))) : [say('No agents other than Claude Code were found.')])),
+    put(h3('On this machine'), card(...(r.agents.length ? r.agents.map(a => el('div', { className: 'line' }, face(a.id), icon1(a.name, a.signedOut ? `Not signed in. Run in a terminal: ${a.login}` : a.models.length ? `${a.models.length} model${a.models.length > 1 ? 's' : ''}` : 'Ready'))) : [say('No agents other than Claude Code were found.')])),
       say('Install an agent and sign in to it in a terminal, then open this page again. Pocket finds Codex, Gemini CLI, opencode, Qwen Code, Copilot CLI, Cursor CLI and Goose.'),
       h3('llama.cpp'), card(url, key, el('div', { className: 'line' }, icon1('Address of llama-server', 'Start it with --jinja, so the model can use tools'), keep)))
   })
