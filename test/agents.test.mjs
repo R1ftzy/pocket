@@ -34,6 +34,10 @@ test('ACP agents', async t => {
     await c.say('hang', { id }); await wait(() => c.got.some(m => m.t === 'delta')); c.tx({ t: 'stop', id }); await c.idle(); assert.match(note(c), /Stopped/)
     await c.say('run it', { id }); await c.ask(); c.tx({ t: 'stop', id }); await c.idle(); assert.ok(c.got.some(m => m.t === 'asked'))
   })
+  await t.test('can be installed and signed in to from a terminal, with fixed commands only', async () => {
+    c.tx({ t: 'list' }); assert.ok((await wait(() => c.last('agents')?.missing)).some(a => a.id === 'gemini' && a.npm)); const x = await c.rpc('termOpen', { cwd: P.work, agent: 'codex', what: 'login' }); assert.equal(x.title, 'Sign in'); await c.rpc('termClose', { id: x.id })
+    await assert.rejects(c.rpc('termOpen', { cwd: P.work, agent: 'fake', what: 'install' }), /does not know/); await assert.rejects(c.rpc('termOpen', { cwd: P.work, agent: 'gemini; id', what: 'install' }), /does not know/)
+  })
   await t.test('say how to sign in', async () => { const x = await P.client(); await x.say('hello', { agent: 'out' }); await x.idle(); assert.match(note(x), /not signed in/) })
   await t.test('work with find, export, rename and archive, and refuse what only Claude Code can do', async () => {
     assert.ok((await c.rpc('find', { id, q: 'hello' })).length); assert.match((await c.rpc('export', { id })).text, /## Fake/); await assert.rejects(c.rpc('fork', { id }), /does not work in Fake chats/)

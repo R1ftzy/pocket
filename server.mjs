@@ -515,7 +515,7 @@ const api = {
     try { c.tx({ t: 're', r: m.r, data: await rpc[m.do](m.a || {}) ?? null }) } catch (e) { c.tx({ t: 're', r: m.r, error: e.message }) }
   },
   async oops(c, m) { console.warn('page error:', String(m.text).slice(0, 600)) },
-  async list(c) { c.tx({ t: 'version', v: version() }); c.tx({ t: 'list', list: await sessionList() }); if (models) c.tx({ t: 'models', models }); c.tx({ t: 'vscode', vscode, at: vscodeAt }); c.tx({ t: 'key', key: push.publicKey }); c.tx({ t: 'agents', agents: agents.view(), claude: hasClaude() }); agents.look().catch(() => {}) },
+  async list(c) { c.tx({ t: 'version', v: version() }); c.tx({ t: 'list', list: await sessionList() }); if (models) c.tx({ t: 'models', models }); c.tx({ t: 'vscode', vscode, at: vscodeAt }); c.tx({ t: 'key', key: push.publicKey }); c.tx({ t: 'agents', agents: agents.view(), missing: agents.missing(), claude: hasClaude() }); agents.look().catch(() => {}) },
   async vis(c, m) {
     c.visible = !!m.on; c.here = m.here !== false; if (!c.visible) return
     if (c.behind) { c.behind = false; const l = lives.get(c.watch); if (l) { l.flush(); c.tx({ t: 'partial', id: l.id, partial: l.partial || null }) } }

@@ -188,7 +188,7 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
 
     // ---------- terminals ----------
     async terms() { return [...terms.values()].map(t => t.info()) },
-    async termOpen({ cwd, chat, mcp, cols, rows }) {
+    async termOpen({ cwd, chat, mcp, agent, what, cols, rows }) {
       const sh = process.env.SHELL || '/bin/bash', bin = COMMON.pathToClaudeCodeExecutable, then = c => [sh, '-lc', `${c}; exec "$0" -l`, sh]
       let dir = chat ? await cwdOf(need(chat)) : checkDir(cwd), cmd = [sh, '-l'], title = path.basename(dir) || '/'
       if (chat) {
@@ -196,6 +196,7 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
         const l = lives.get(chat); if (l?.needed) throw new Error('Claude is working in this chat. Wait, or stop it first'); l?.close()
         cmd = then(`'${bin}' --resume ${chat}`); title = 'Claude'
       } else if (mcp) { if (/[\0\n]/.test(mcp)) throw new Error('Bad name'); cmd = then(`'${bin}' mcp login --no-browser '${String(mcp).replaceAll("'", "'\\''")}'`); title = 'Sign in' }
+      else if (agent) { cmd = then(await agents.command(String(agent), what)); title = what === 'install' ? 'Install' : 'Sign in' }
       return new Term({ cwd: dir, title, cmd, env: cleanEnv(), cols: Math.min(500, cols | 0) || 80, rows: Math.min(200, rows | 0) || 24, chat }).info()
     },
     async termClose({ id }) { terms.get(id)?.close() },

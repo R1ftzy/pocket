@@ -53,7 +53,7 @@ let mode = store.get('mode', 'default'), model = store.get('model', ''), effort 
 
 // ---------- agents other than Claude Code ----------
 // agent: whose chat this is. The choices for each agent are kept apart, because their models and modes have other names.
-let agents = store.get('agents', []), hasClaude = true, agent = 'claude'
+let missing = [], agents = store.get('agents', []), hasClaude = true, agent = 'claude'
 const A = () => agent === 'claude' ? null : agents.find(a => a.id === agent) || { id: agent, name: agent, modes: [], models: [] }
 const who = () => A()?.name || 'Claude', agentName = k => agents.find(a => a.id === k)?.name || k
 const modes = () => A() ? Object.fromEntries(A().modes.map(m => [m.id, [m.name, m.say]])) : MODES
@@ -61,6 +61,24 @@ const mods = () => { const a = A(); return a ? [{ value: 'default', name: 'Defau
 const keepPick = () => store.set('pick.' + agent, { mode: mode === 'bypassPermissions' ? 'default' : mode, model, effort })
 // The agent for new chats: the one you chose, if it is still here.
 const newAgent = () => { const k = store.get('agent', 'claude'); return k !== 'claude' && agents.some(a => a.id === k) ? k : !hasClaude && agents.length ? agents[0].id : 'claude' }
+// All agents in one row, on top of the model panel. One that is not installed is there too, and tells how to get it.
+function agentRow() {
+  const chip = (a, off) => { const b = el('button', { className: 'mini' + (off ? ' off' : ''), textContent: a.name, onclick: () => off ? getAgent(a) : useAgent(a.id) }); b.setAttribute('aria-pressed', a.id === agent); return b }
+  const old = panel && body().querySelector('.agrow')?.scrollLeft, r = el('div', { className: 'agrow' }, ...(hasClaude ? [chip({ id: 'claude', name: 'Claude' })] : []), ...agents.map(a => chip(a)), ...missing.map(a => chip(a, true)))
+  r.setAttribute('role', 'group'); r.setAttribute('aria-label', 'Agent'); requestAnimationFrame(() => { r.scrollLeft = old || 0; const on = r.querySelector('[aria-pressed=true]'); if (on && (on.offsetLeft < r.scrollLeft || on.offsetLeft + on.offsetWidth > r.scrollLeft + r.offsetWidth)) r.scrollLeft = on.offsetLeft - 12 }); return r
+}
+// A chat stays with its agent, so another agent means a new chat in the same folder. What you typed stays.
+function useAgent(k) {
+  if (k === agent) { if (A()) probe(); return }
+  store.set('agent', k); if (id) { const text = T.value; store.set('cwd', short(cwd)); newChat(); if (text && !T.value) { T.value = text; grow() } toast(`New chat with ${agentName(k).replace('claude', 'Claude')}`) } else { agent = k; picked = false; picks(); commands = []; matchVs(); probe(); hello(); }
+  paint(); modelSheet(true)
+}
+const inTerm = (a, what) => { close(); M.newTerm({ agent: a.id, what }) }
+function getAgent(a) {
+  if (a.id === 'llama') { close(); return settings('agents') }
+  sheet(a.name, el('p', { textContent: a.npm ? 'It is not on this machine yet. Pocket opens a terminal and installs it for your user with npm. Then come back here and tap it.' : `It is not on this machine yet. Install it from ${a.site || 'its website'}, then come back here.` }),
+    a.npm ? btn('pri', 'Install', () => inTerm(a, 'install')) : null, btn('sec', 'Back', () => modelSheet(true)))
+}
 const agentSheet = () => AG.choose([...(hasClaude ? [{ id: 'claude', name: 'Claude Code' }] : []), ...agents], agent, k => { store.set('agent', k); if (!id) newChat(false) })
 
 // ---------- connection ----------
@@ -118,7 +136,8 @@ const on = {
   list(m) { list = m.list; store.set('homeList', [...list].filter(s => !s.archived).sort((a, b) => b.at - a.at).slice(0, 12).map(s => ({ ...s, asks: 0, busy: false, jobs: 0, where: undefined }))); const r = list.find(x => x.id === id); if (r) { title = r.title; where = r.where } drawList(); drawHome(); homeUsage(); paint() },
   models(m) { models = withOld(m.models); store.set('models', models); matchVs(); paint() },
   vscode(m) { vs = m.vscode; vsAt = m.at; matchVs(); paint() },
-  agents(m) { const was = newAgent(); agents = m.agents; hasClaude = m.claude; store.set('agents', agents); if (!id && was !== newAgent() && !$('text').value) newChat(false); else { drawList(); if (!id) hello(); paint() } },
+  agents(m) { const was = newAgent(); const mine = JSON.stringify(A()), row = JSON.stringify([agents.map(a => a.id), missing]); agents = m.agents; missing = m.missing || []; hasClaude = m.claude; store.set('agents', agents); if (!id && was !== newAgent() && !$('text').value) newChat(false); else { drawList(); if (!id) hello(); paint() }
+    if (panel && body().querySelector('.agrow') && (JSON.stringify(A()) !== mine || JSON.stringify([agents.map(a => a.id), missing]) !== row)) modelSheet(true) },
   open(m) {
     if (pending && !id) { id = m.id; history.replaceState({ chat: 1 }, '', '#' + id) }
     else if (m.id !== id && !pending) return
@@ -682,15 +701,17 @@ function modelPatch() {
   const m = info(model), same = (old.steps || '') === (m?.efforts.join() || ''), put = () => { if (!same) old.replaceWith(thinkPart(m)); fill(opts, modelOpts(m)) }
   old.sync?.(); if (same && opts.children.length === modelOpts(m).length || panel !== 'bar') put(); else flow(put); return true
 }
-function modelSheet() {
-  if (M.isApp() && modelPatch()) return
-  if (A() && !A().models.length) return sheet('Model', el('p', { textContent: `${who()} tells its models once a chat with it has started. Until then it uses its own default.` }), shut())
+function modelSheet(anew) {
+  if (anew !== true && M.isApp() && modelPatch()) return
+  if (!panel || !body().querySelector('.agrow')) req('agents').catch(() => {})          // one may have been installed or signed in to since
+  if (A()?.signedOut) return sheet('Model', agentRow(), el('p', { textContent: `${who()} is on this machine, but not signed in. Sign in once in the terminal, then come back and tap ${who()} again.` }), btn('pri', 'Sign in', () => inTerm(A(), 'login')), shut())
+  if (A() && !A().models.length) return sheet('Model', agentRow(), el('p', { textContent: `${who()} tells its models once a chat with it has started. Until then it uses its own default.` }), shut())
   const models = mods(), wheels = M.isApp() && !A()
-  if (!models.length) { probe(); return sheet('Model', el('p', { textContent: 'Loading models… Try again in a moment.' }), shut()) }
+  if (!models.length) { probe(); return sheet('Model', agentRow(), el('p', { textContent: 'Loading models… Try again in a moment.' }), shut()) }
   const open = panel && body().querySelector('.models'), top = open ? scroller().scrollTop : 0, was = open && body().querySelector('details')?.open, m = info(model)
   const row = x => { const v = x.value === 'default' ? '' : x.value, b = keepOpen(x.name, x.description, v === model, () => tune({ model: v })); if (x.full) b.append(el('em', { textContent: x.full })); return b }
   const more = A() ? [] : models.filter(x => x.value.startsWith('claude-')), d = el('details', { open: was ?? true }, el('summary', {}, el('span', { textContent: `Older models (${more.length})` })), ...more.map(row))
-  sheet('Model', thinkPart(m), wheels ? wheel(models.filter(x => x.value !== 'default')) : null, el('div', { className: 'models' }, ...(wheels ? [] : [...models.filter(x => !more.includes(x)).map(row), more.length ? d : null])),
+  sheet('Model', agentRow(), thinkPart(m), wheels ? wheel(models.filter(x => x.value !== 'default')) : null, el('div', { className: 'models' }, ...(wheels ? [] : [...models.filter(x => !more.includes(x)).map(row), more.length ? d : null])),
     el('div', { className: 'mopts' }, ...modelOpts(m)),
     matching() && !A() && !M.isApp() ? el('p', { className: 'hint', textContent: 'Changes here apply to this chat. New chats use the model set in VS Code.' }) : null, done())
   scroller().scrollTop = top

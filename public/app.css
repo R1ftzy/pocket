@@ -639,3 +639,4 @@ main>footer::before{top:-32px;background:linear-gradient(transparent,color-mix(i
 
 /* agents and devices */
 .agp input{width:100%;margin:6px 0;padding:10px 12px;font:inherit;color:inherit;background:var(--bg,transparent);border:1px solid var(--line);border-radius:12px}.paircode{display:grid;justify-items:center;gap:8px;text-align:center;padding:4px 0}.paircode:empty{display:none}.paircode img{width:min(260px,100%);border-radius:14px}.paircode p{margin:0;font-size:14px;color:var(--dim)}.paircode code{font-family:var(--mono,monospace);overflow-wrap:anywhere;user-select:all}
+.agrow{display:flex;gap:8px;overflow-x:auto;position:relative;margin:0 0 12px;padding:2px;scrollbar-width:none;touch-action:pan-x}.agrow::-webkit-scrollbar{display:none}.agrow .mini{flex:none;min-height:44px;padding:0 16px;border-radius:22px;font-size:15px;white-space:nowrap}.agrow .mini[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:transparent}.agrow .off{opacity:.55}

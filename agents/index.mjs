@@ -10,13 +10,13 @@ import * as llama from './llama.mjs'
 
 const HOME = os.homedir()
 const KNOWN = [
-  { id: 'codex', name: 'Codex', bins: ['codex'], args: [], drive: codex, login: 'codex login' },
-  { id: 'gemini', name: 'Gemini CLI', bins: ['gemini'], args: ['--acp'], drive: acp, login: 'gemini' },
-  { id: 'opencode', name: 'opencode', bins: ['opencode'], args: ['acp'], drive: acp, login: 'opencode auth login' },
-  { id: 'qwen', name: 'Qwen Code', bins: ['qwen'], args: ['--acp'], drive: acp, login: 'qwen' },
-  { id: 'copilot', name: 'Copilot CLI', bins: ['copilot'], args: ['--acp'], drive: acp, login: 'copilot login' },
-  { id: 'cursor', name: 'Cursor CLI', bins: ['cursor-agent'], args: ['acp'], drive: acp, login: 'cursor-agent login' },
-  { id: 'goose', name: 'Goose', bins: ['goose'], args: ['acp'], drive: acp, login: 'goose configure' },
+  { id: 'codex', name: 'Codex', bins: ['codex'], args: [], drive: codex, login: 'codex login --device-auth', npm: '@openai/codex' },
+  { id: 'gemini', name: 'Gemini CLI', bins: ['gemini'], args: ['--acp'], drive: acp, login: 'gemini', npm: '@google/gemini-cli' },
+  { id: 'opencode', name: 'opencode', bins: ['opencode'], args: ['acp'], drive: acp, login: 'opencode auth login', npm: 'opencode-ai' },
+  { id: 'qwen', name: 'Qwen Code', bins: ['qwen'], args: ['--acp'], drive: acp, login: 'qwen', npm: '@qwen-code/qwen-code' },
+  { id: 'copilot', name: 'Copilot CLI', bins: ['copilot'], args: ['--acp'], drive: acp, login: 'copilot login', npm: '@github/copilot' },
+  { id: 'cursor', name: 'Cursor CLI', bins: ['cursor-agent'], args: ['acp'], drive: acp, login: 'cursor-agent login', site: 'cursor.com/cli' },
+  { id: 'goose', name: 'Goose', bins: ['goose'], args: ['acp'], drive: acp, login: 'goose configure', site: 'the Goose website' },
 ]
 const ID = /^[a-z0-9][a-z0-9_-]{0,30}$/
 // A service has a short PATH, so the usual places for these programs are looked at too.
@@ -50,7 +50,9 @@ export function makeAgents({ hasClaude, STATE, Live, cleanEnv, clients, pushList
 
   let here = [], hereAt = 0, looking = null
   const view = () => here.map(a => ({ id: a.id, name: a.name, modes: a.drive.modes, models: db.models[a.id] || [], signedOut: !!a.signedOut, login: a.login || '' }))
-  const tell = () => { for (const c of clients) c.tx({ t: 'agents', agents: view(), claude: hasClaude() }) }
+  // The ones that are not here, and how to get them.
+  const missing = () => known(STATE).filter(k => !here.some(a => a.id === k.id)).map(a => ({ id: a.id, name: a.name, npm: a.npm || '', site: a.site || '' }))
+  const tell = () => { for (const c of clients) c.tx({ t: 'agents', agents: view(), missing: missing(), claude: hasClaude() }) }
   function look(force) {
     if (!force && Date.now() - hereAt < 30e3) return Promise.resolve(view())
     return looking ??= found(STATE).then(l => { const old = JSON.stringify(view()); here = l.map(a => ({ ...a, signedOut: here.find(x => x.id === a.id)?.signedOut })); hereAt = Date.now(); if (JSON.stringify(view()) !== old) tell(); return view() }).finally(() => { looking = null })
@@ -133,7 +135,14 @@ export function makeAgents({ hasClaude, STATE, Live, cleanEnv, clients, pushList
 
   const read = async id => { const l = []; for (const x of (await fsp.readFile(file(id), 'utf8').catch(() => '')).split('\n')) if (x) try { l.push(JSON.parse(x)) } catch {} return l }
   return {
-    has, look, probe, tell, view, history: read,
+    has, look, probe, tell, view, missing,
+    // What to run in a terminal to sign in to an agent or to install it. Installed for this user, so it needs no sudo.
+    async command(id, what) {
+      const k = known(STATE).find(a => a.id === id), q = s => `'${s.replaceAll("'", "'\\''")}'`
+      if (what === 'install' && k?.npm) return `mkdir -p ~/.local && npm install -g --prefix ~/.local ${k.npm}`
+      if (what === 'login' && k?.login) { const a = await pick(id), [, ...rest] = k.login.split(' '); return [q(a.cmd), ...rest].join(' ') }
+      throw new Error('Pocket does not know how to do this')
+    }, history: read,
     info(id) { const c = db.chats[id]; return { sessionId: id, cwd: c.cwd, customTitle: c.title || 'New chat', lastModified: c.at, agent: c.agent } },
     rows: () => Object.entries(db.chats).map(([id, c]) => ({ id, title: c.title || 'New chat', cwd: c.cwd, at: c.at, archived: !!c.archived, agent: c.agent })),
     last: id => ({ model: db.chats[id].model || '', effort: db.chats[id].effort || '', at: db.chats[id].at }),
