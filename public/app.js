@@ -88,7 +88,7 @@ function agentRow() {
   requestAnimationFrame(() => {
     const on = r.querySelector('[aria-pressed=true]'), was = facesWas; facesWas = null; if (!on) return
     // The name grows out of the new one while the old one closes to its shape.
-    if (was && !still()) for (const b of r.children) { const w = was.get(b.k); if (w && Math.abs(w - b.offsetWidth) > 1) b.animate([{ width: w + 'px' }, { width: b.offsetWidth + 'px' }], { duration: 520, easing: GLIDE }); if (b === on) b.querySelector('b').animate([{ opacity: 0 }, { opacity: 0, offset: .3 }, { opacity: 1 }], { duration: 420 }) }
+    if (was && !still()) for (const b of r.children) { const w = was.get(b.k); if (w && Math.abs(w - b.offsetWidth) > 1) b.animate([{ width: w + 'px' }, { width: getComputedStyle(b).width }], { duration: 520, easing: GLIDE }); if (b === on) b.querySelector('b').animate([{ opacity: 0 }, { opacity: 0, offset: .3 }, { opacity: 1 }], { duration: 420 }) }
   }); return r
 }
 
@@ -753,22 +753,23 @@ function effortBar(m) {
   const box = el('div', { className: 'think-set' }, el('div', { className: 'eh' }, el('span', {}, name, say), reset), bar, el('div', { className: 'ends' }, el('span', { textContent: 'Faster' }), el('span', { textContent: 'Smarter' })))
   box.steps = all.join(); box.sync = () => { if (!bar.down && cur !== effort) { clearTimeout(t); set(effort) } }; return box
 }
-// The models as a wheel: turn it, and the one in the middle is used. It has no end: the list is there three times, and at rest the wheel
-// goes back to the middle one without anything to see.
+// The models as a wheel: turn it, and the one in the middle is used. It has no end: the list is there so many times that no flick gets
+// through it, and at rest the wheel goes back to the middle one without anything to see. Only the rows in sight are filled.
 // `o` makes it a wheel of something else: then turning only shows, and a tap on the one in the middle chooses it.
 function wheel(l, o) {
-  const w = el('div', { className: 'wheel' + (o?.tall ? ' tall' : ''), tabIndex: 0 }), H = o?.tall ? 54 : 48, N = l.length, about = el('p', { className: 'wabout' }), mod = i => (i % N + N) % N; let t = 0, set = false
+  const w = el('div', { className: 'wheel' + (o?.tall ? ' tall' : ''), tabIndex: 0 }), H = o?.tall ? 54 : 48, N = l.length, about = el('p', { className: 'wabout' }), mod = i => (i % N + N) % N, K = Math.ceil(120 / N); let t = 0, set = false, lit = new Set()
   const at = () => o ? o.at : Math.max(0, l.findIndex(x => x.value === model || !model && x.full && x.full === info('')?.full)), to = i => w.scrollTo({ top: i * H, behavior: still() ? 'auto' : 'smooth' })
-  w.append(...[0, 1, 2].flatMap(c => l.map((x, i) => { const b = el('button', { tabIndex: -1, onclick: () => o && Math.round(w.scrollTop / H) === c * N + i ? o.tap(x) : to(c * N + i) }, ...(o ? o.row(x) : [x.name])); b.k = x.id; if (c !== 1) b.setAttribute('aria-hidden', true); return b }))); w.setAttribute('role', 'listbox'); w.setAttribute('aria-label', o?.name || 'Model')
-  const turn = () => { const p = w.scrollTop / H; [...w.children].forEach((b, i) => { const d = i - p, a = Math.min(1, Math.abs(d) / (o?.tall ? 3.2 : 2.6)); if (a === 1 && b.far) return; b.far = a === 1; b.style.opacity = 1 - a * .85; b.style.transform = `perspective(${o ? 1600 : 400}px) rotateX(${Math.max(-70, Math.min(70, d * -24))}deg) scale(${1 - a * .12})`; b.setAttribute('aria-selected', Math.round(p) === i) })
+  w.append(...Array.from({ length: 2 * K + 1 }, (_, c) => c).flatMap(c => l.map((x, i) => { const b = el('button', { tabIndex: -1, onclick: () => o && Math.round(w.scrollTop / H) === c * N + i ? o.tap(x) : to(c * N + i) }); b.k = x.id; if (c !== K) b.setAttribute('aria-hidden', true); return b }))); w.setAttribute('role', 'listbox'); w.setAttribute('aria-label', o?.name || 'Model')
+  const turn = () => { const p = w.scrollTop / H; const near = new Set(); for (let i = Math.max(0, Math.floor(p) - 4); i <= p + 5 && i < w.children.length; i++) near.add(i)
+    for (const i of new Set([...lit, ...near])) { const b = w.children[i], d = i - p, a = Math.min(1, Math.abs(d) / (o?.tall ? 3.2 : 2.6)); if (!b.firstChild) b.append(...(o ? o.row(l[mod(i)]) : [l[mod(i)].name])); b.style.opacity = 1 - a * .85; b.style.transform = `perspective(${o ? 1600 : 400}px) rotateX(${Math.max(-70, Math.min(70, d * -24))}deg) scale(${1 - a * .12})`; b.setAttribute('aria-selected', Math.round(p) === i) } lit = near
     const x = l[mod(Math.round(p))], s = o ? o.say(x) : x.ends ? `Older model. ${x.description}` : x.value.startsWith('claude-') ? 'Older model' : x.description; if (about.textContent !== s) about.textContent = s; o?.turn(x) }
-  const rest = () => { if (!w.offsetHeight) return; const i = Math.round(w.scrollTop / H), c = N + mod(i); if (i !== c && !held) { w.scrollTop += (c - i) * H; turn() } }
+  const rest = () => { if (!w.offsetHeight) return; const i = Math.round(w.scrollTop / H), c = K * N + mod(i); if (i !== c && !held) { was = c; w.scrollTop += (c - i) * H; turn() } }
   let was = -1, held = false; w.ontouchstart = () => { held = true }; w.ontouchend = w.ontouchcancel = () => { held = false; clearTimeout(t); t = setTimeout(end, 160) }
   const end = () => { rest(); if (!o && pick && pick.value !== l[at()].value) tune({ model: pick.value === 'default' ? '' : pick.value }) }; let pick = null
   // A closed panel scrolls back to its start by itself; that is not a choice.
   w.onscroll = () => { if (!set || !w.offsetHeight || !panel) return; turn(); const i = Math.round(w.scrollTop / H); pick = l[mod(i)]; if (i !== was) buzz(12); was = i; clearTimeout(t); t = setTimeout(end, 160) }
   w.onkeydown = e => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d) { e.preventDefault(); to(Math.round(w.scrollTop / H) + d) } else if (o && e.key === 'Enter') { e.preventDefault(); o.tap(l[mod(Math.round(w.scrollTop / H))]) } }
-  requestAnimationFrame(() => { w.scrollTop = (N + at()) * H; turn(); requestAnimationFrame(() => { set = true }) }); return el('div', { className: 'wbox' }, about, w)
+  requestAnimationFrame(() => { w.scrollTop = (K * N + at()) * H; turn(); requestAnimationFrame(() => { set = true }) }); return el('div', { className: 'wbox' }, about, w)
 }
 // With the wheel both switches are always there, so the panel keeps its height from model to model.
 const modelPair = m => [toggle('Fast', '', !!m?.fast && fast, v => tune({ fast: v }), !m?.fast), toggle('Thinking', '', think, v => tune({ think: v }), !m?.thinkOff)]
