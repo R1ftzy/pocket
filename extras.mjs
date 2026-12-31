@@ -5,17 +5,20 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFile, spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
+import { pathToFileURL } from 'node:url'
 import { query, listSessions, getSessionInfo, getSessionMessages, getSubagentMessages, forkSession, archiveSession, unarchiveSession, deleteSession } from '@anthropic-ai/claude-agent-sdk'
 
 import { terms, Term } from './term.mjs'
 import { usage as readUsage, machine } from './stats.mjs'
 import { repos } from './git.mjs'
-import { canShare, look, drop, put } from './share.mjs'
 
 const HOME = os.homedir()
 const STATE = process.env.POCKET_STATE || path.join(HOME, '.local/state/pocket')
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 const run = (cmd, args, opts) => new Promise(r => execFile(cmd, args, { maxBuffer: 64 << 20, timeout: 20e3, ...opts }, (e, out) => r({ code: e ? e.code ?? 1 : 0, out: out || '' })))
+// Your own way to publish shared chats, if you made one: publish.mjs in Pocket's data. Without it a chat is saved as a file.
+let pub = null
+{ const f = path.join(STATE, 'publish.mjs'); if (fs.existsSync(f)) try { pub = await import(pathToFileURL(f)) } catch (e) { console.warn('publish.mjs could not be used:', e.message) } }
 async function replaceFile(file, text) { const t = `${file}.${randomUUID().slice(0, 8)}.tmp`; await fsp.writeFile(t, text, { mode: (await fsp.stat(file).catch(() => null))?.mode ?? 0o600 }); await fsp.rename(t, file) }
 
 // ---------- small saved state: unread marks and bookmarks ----------
@@ -339,20 +342,21 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
     async share({ id }) {
       const info = await chatInfo(need(id)), items = (lives.get(id)?.items || await history(id)).filter(i => i.k === 'user' || i.k === 'text' && i.text?.trim())
       const s = saved.share[id]; let now = null
-      if (s) try { const p = await look(s.slug); if (p) now = { ...p, at: s.at, seen: s.seen }; else if (saved.share[id] === s) { delete saved.share[id]; save(); pushList() } } catch (e) { now = { away: e.message } }
-      return { can: await canShare(), title: info?.customTitle || info?.summary || 'Chat', now, skip: s?.skip || [], items: items.map((i, n) => ({ n, k: i.k, text: i.text || '', images: i.images || 0, h: createHash('sha256').update(i.k + (i.text || '')).digest('hex').slice(0, 12) })) }
+      if (s && pub) try { const p = await pub.look(s.slug); if (p) now = { ...p, at: s.at, seen: s.seen }; else if (saved.share[id] === s) { delete saved.share[id]; save(); pushList() } } catch (e) { now = { away: e.message } }
+      return { can: !!await pub?.canShare(), place: pub?.place || '', title: info?.customTitle || info?.summary || 'Chat', now, skip: s?.skip || [], items: items.map((i, n) => ({ n, k: i.k, text: i.text || '', images: i.images || 0, h: createHash('sha256').update(i.k + (i.text || '')).digest('hex').slice(0, 12) })) }
     },
     async sharePut({ id, title, html, skip, seen }) {
       if (sharing.has(need(id))) throw new Error('This chat is already being shared'); sharing.add(id)
       try {
         if (typeof html !== 'string' || !html) throw new Error('The page is empty')
-        const p = await put(html, String(title || 'Chat').slice(0, 120), saved.share[id]?.slug), s = saved.share[id] = { slug: p.slug, at: Date.now(), seen: +seen || 0, skip: (skip || []).map(String).slice(0, 5000) }
+        if (!pub) throw new Error('Publishing is not set up here')
+        const p = await pub.put(html, String(title || 'Chat').slice(0, 120), saved.share[id]?.slug), s = saved.share[id] = { slug: p.slug, at: Date.now(), seen: +seen || 0, skip: (skip || []).map(String).slice(0, 5000) }
         save(); pushList(); return { ...p, at: s.at, seen: s.seen }
       } finally { sharing.delete(id) }
     },
     async shareEnd({ id }) {
       if (sharing.has(need(id))) throw new Error('This chat is being shared. Try again in a moment.')
-      const s = saved.share[id]; if (s) { await drop(s.slug); delete saved.share[id]; save(); pushList() }
+      const s = saved.share[id]; if (s) { if (!pub) throw new Error('Publishing is not set up here'); await pub.drop(s.slug); delete saved.share[id]; save(); pushList() }
     },
     async fork({ id, uuid }) { const r = await forkSession(need(id), uuid ? { upToMessageId: uuid } : {}); pushList(); return r.sessionId },
     // Go back to just before one of your messages. Files change only in the second step, after the page showed what would change.
@@ -389,7 +393,7 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
     async remove({ id }) {
       if (openElsewhere().has(need(id))) throw new Error('This chat is open in another program. Close it there first.')
       const l = lives.get(id); if (l?.busy) throw new Error('Claude is still working in this chat. Stop it first.')
-      if (saved.share[id]) { try { await drop(saved.share[id].slug) } catch (e) { throw new Error('Its shared page could not be removed, so the chat was kept. ' + e.message) } delete saved.share[id]; save() }
+      if (saved.share[id] && pub) { try { await pub.drop(saved.share[id].slug) } catch (e) { throw new Error('Its shared page could not be removed, so the chat was kept. ' + e.message) } delete saved.share[id]; save() }
       l?.close(); agents.has(id) ? await agents.remove(id) : await deleteSession(id); handoff.remove(id); delete saved.unread[id]; delete saved.marks[id]; delete saved.project[id]; save(); pushList()
     },
     async marks({ id, add, del }) {
