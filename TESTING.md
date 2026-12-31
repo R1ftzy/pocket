@@ -1,4 +1,4 @@
-# Testing the `agents` branch
+# Testing Pocket
 
 `npm test` takes about 20 seconds and downloads nothing. It starts Pocket with stand-ins for the agents, llama.cpp and cloudflared.
 It uses its own folder in `/tmp`, so it does not touch a Pocket that is running.
@@ -6,7 +6,7 @@ It uses its own folder in `/tmp`, so it does not touch a Pocket that is running.
 ## Try it next to your normal Pocket
 
 ```bash
-git clone -b agents https://github.com/R1ftzy/pocket.git && cd pocket
+git clone https://github.com/R1ftzy/pocket.git && cd pocket
 npm ci --omit=optional          # about 95 MB instead of 700 MB
 PORT=8130 POCKET_STATE=~/.local/state/pocket-agents node cli.mjs start
 ```

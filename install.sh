@@ -31,6 +31,10 @@ if [ $how != none ] && ctl cat "$svc" 2>/dev/null | grep -q "^WorkingDirectory="
 fi
 if (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null && ! { [ $how != none ] && ctl is-active -q "$svc"; }; then die "Port $port is in use. Run again with PORT=another-number."; fi
 
+# An update from another terminal keeps the names of the service that is there; without them Pocket would refuse its own address.
+if [ -z "$hosts" ] && [ $how != none ]; then hosts=$(ctl cat "$svc" 2>/dev/null | sed -nE 's/^Environment=(.* )?POCKET_HOSTS=([^ ]+).*/\2/p' | tail -n 1 || true); fi
+[ -n "$hosts" ] || echo "Note: Pocket will open only at 127.0.0.1 and localhost. To use another address, run again with POCKET_HOSTS=your.address."
+
 say "Copying Pocket to $dir"
 mkdir -p "$dir"
 if [ "$here" != "$dir" ]; then (cd "$here" && tar cf - --exclude=./node_modules --exclude=./.git .) | (cd "$dir" && tar xf -); fi

@@ -92,7 +92,11 @@ const serve = (req, res) => {
     reply(req, res, body, { 'content-type': f[1], 'cache-control': page ? 'no-store' : f[1] === 'font/woff2' ? 'private, max-age=2592000' : mine ? 'private, max-age=2592000, immutable' : 'private, no-cache', 'content-security-policy': f[0].endsWith('term.html') ? TERM_CSP : CSP, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' })
   })
 }
-const server = http.createServer(serve)
+// The gate for paired devices checks its own name and calls serve itself.
+const server = http.createServer((req, res) => {
+  if (knownHost(req)) return serve(req, res)
+  req.resume(); res.writeHead(421, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }).end('Pocket does not know this address. If it is yours, add its name to POCKET_HOSTS in the Pocket service and restart Pocket. The README explains how, under Security.\n')
+})
 
 // ---------- transcript -> small display items ----------
 const cut = (s, n) => s.length > n ? s.slice(0, n) + `\n… ${s.length - n} more characters` : s
@@ -579,20 +583,16 @@ const api = {
 }
 
 // Only Pocket's own page may connect; otherwise any site open in a browser could drive the box. A browser on this machine can be led
-// to 127.0.0.1 under a made-up name, so the name must also be one we know: this machine, code-server's address, or POCKET_HOSTS.
+// to 127.0.0.1 under a made-up name, so the name must also be one we know: this machine, or one in POCKET_HOSTS. Any other is refused.
 const HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', ...String(process.env.POCKET_HOSTS || '').split(/[\s,]+/).filter(Boolean).map(h => h.toLowerCase())])
-let toldHosts = false
-function sameOrigin(req) {
-  try {
-    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase()
-    const from = new URL(req.headers.origin)
-    if (!host || from.host.toLowerCase() !== host) return false
-    if (HOSTS.has(from.hostname.toLowerCase()) || HOSTS.has(host)) return true
-    if (process.env.POCKET_HOSTS) { console.warn('refused host', host, '(add it to POCKET_HOSTS)'); return false }
-    if (!toldHosts) { toldHosts = true; console.warn(`Set POCKET_HOSTS=${from.hostname} in the service, so that no other name can be used to reach Pocket.`) }
-    return true
-  } catch { return false }
+const hostOf = req => String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase()
+const toldHosts = new Set()
+function knownHost(req) {
+  const host = hostOf(req), name = host.replace(/:\d+$/, ''); if (HOSTS.has(host) || HOSTS.has(name)) return true
+  if (toldHosts.size < 20 && !toldHosts.has(name)) { toldHosts.add(name); console.warn('refused unknown address', JSON.stringify(name.slice(0, 200)), '- if it is yours, add it to POCKET_HOSTS in the service') }
+  return false
 }
+function sameOrigin(req) { try { return new URL(req.headers.origin).host.toLowerCase() === hostOf(req) && knownHost(req) } catch { return false } }
 const starting = new Map()          // chats of other agents that are being opened: a second tap must not open them twice
 const wss = new WebSocketServer({ noServer: true, maxPayload: 40 << 20, perMessageDeflate: { threshold: 2048, serverNoContextTakeover: true, clientNoContextTakeover: true, concurrencyLimit: 4, zlibDeflateOptions: { level: 4 } } })
 server.on('upgrade', (req, sock, head) => {

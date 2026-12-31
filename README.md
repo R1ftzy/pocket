@@ -4,8 +4,8 @@ I js wanted to claudemax my job while taking a shit, rest of the readme is claud
 
 A phone-friendly web front end for [Claude Code](https://claude.com/claude-code) and other coding agents, running on your own machine.
 
-> This is the `agents` branch. It adds Codex, Antigravity CLI, other agents and llama.cpp, a tunnel, and pairing with a QR code.
-> It is not in `main`. [TESTING.md](TESTING.md) lists what was tested and what was not.
+> Agents other than Claude Code, the tunnel and pairing with a QR code are new.
+> [TESTING.md](TESTING.md) lists what was tested and what was not.
 
 Claude Code's desktop and editor interfaces are hard to use on a small screen. Pocket is a small web app that
 you open on your phone or laptop. It drives the Claude Code installed on your machine, with your own sign-in,
@@ -157,8 +157,9 @@ Apple's WebKit does not let web pages vibrate the device. There, a third button 
 the file browser can read and download any file your user can read.
 
 - Never expose the main port (8123) to the internet or your network without a sign-in that only you pass.
-- The server refuses connections from other sites, and from names it does not know. The installer finds code-server's name;
-  otherwise set `POCKET_HOSTS=your.address` in the service (several with commas). Without it, Pocket accepts any name and says so in its log.
+- The server refuses connections from other sites, and from names it does not know. Without `POCKET_HOSTS` it answers only to
+  `127.0.0.1` and `localhost`, which is all an SSH tunnel needs. The installer finds code-server's name when you run it in code-server's
+  terminal; otherwise run it with `POCKET_HOSTS=your.address ./install.sh` (several with commas). An update keeps the names.
 - Bypass permissions is set for one chat at a time and is never the default.
 
 ## Updating
