@@ -189,6 +189,7 @@ Pocket's own data (notification keys, unread marks, bookmarks, uploads, cached f
 | `server.mjs` | Starts Claude Code through the Claude Agent SDK and serves a websocket |
 | `extras.mjs` | Files, rewind, usage, MCP, rules, memory, search |
 | `projects.mjs` | Finds the project of each chat |
+| `made.mjs` | Tells the chats that agents started from your own |
 | `git.mjs` | Reads the state of your repositories. It changes nothing |
 | `public/share.js` | The shared page of a chat |
 | `map.mjs`, `public/map.js` | The Agents map: what runs now, and the picture of it |

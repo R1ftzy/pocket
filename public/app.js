@@ -50,7 +50,7 @@ addEventListener('click', e => { if (e.isTrusted && e.target.closest?.('button,s
 const MODES = { default: ['Ask first', 'Claude asks before edits and commands'], acceptEdits: ['Accept edits', 'Edits files freely, asks before other commands'], plan: ['Plan', 'Reads and plans, changes nothing'], auto: ['Auto', 'Claude runs most things, with a safety check on each'], bypassPermissions: ['Bypass', 'Runs everything without asking, this chat only'] }
 
 let ws, up = false, list = [], models = withOld(store.get('models', [])), id = null, cwd = store.get('cwd', '~'), st = {}, commands = [], asks = [], where = null
-let mode = store.get('mode', 'default'), model = store.get('model', ''), effort = store.get('effort', ''), fast = store.get('fast', false), think = store.get('think', true), marks = [], files = [], showOld = false, inText = null, pics = [], tools = new Map(), partial = null, liveEl = null, loaded = 0, pending = null, n = 0, stick = true, title = ''
+let mode = store.get('mode', 'default'), model = store.get('model', ''), effort = store.get('effort', ''), fast = store.get('fast', false), think = store.get('think', true), marks = [], files = [], shelf = '', inText = null, pics = [], tools = new Map(), partial = null, liveEl = null, loaded = 0, pending = null, n = 0, stick = true, title = ''
 
 // ---------- agents other than Claude Code ----------
 // agent: whose chat this is. The choices for each agent are kept apart, because their models and modes have other names.
@@ -287,7 +287,7 @@ const on = {
     if (tried || pics.length || files.length || pending) toast('Pocket was updated. Reload the page.'); else { store.set('draft.' + (id || 'new'), T.value); location.reload() }
   },
   re(m) { const w = waits.get(m.r); if (!w) return; waits.delete(m.r); m.error ? w.no(new Error(m.error)) : w.ok(m.data) },
-  list(m) { list = m.list; listed(); $('mapb').lastElementChild.textContent = list.filter(s => s.busy || s.jobs || s.asks).length || ''; store.set('homeList', [...list].filter(s => !s.archived).sort((a, b) => b.at - a.at).slice(0, 12).map(s => ({ ...s, asks: 0, busy: false, jobs: 0, where: undefined }))); const r = list.find(x => x.id === id); if (r) { title = r.title; where = r.where } drawList(); drawHome(); homeUsage(); paint() },
+  list(m) { list = m.list; listed(); $('mapb').lastElementChild.textContent = list.filter(s => s.busy || s.jobs || s.asks).length || ''; store.set('homeList', [...list].filter(s => !shelfOf(s)).sort((a, b) => b.at - a.at).slice(0, 12).map(s => ({ ...s, asks: 0, busy: false, jobs: 0, where: undefined }))); const r = list.find(x => x.id === id); if (r) { title = r.title; where = r.where } drawList(); drawHome(); homeUsage(); paint() },
   models(m) { models = withOld(m.models); store.set('models', models); matchVs(); paint() },
   vscode(m) { vs = m.vscode; vsAt = m.at; matchVs(); paint() },
   agents(m) { following = true; const mine = JSON.stringify(A()), row = JSON.stringify([agents.map(a => a.id), missing]); try { const was = newAgent(); agents = m.agents; missing = m.missing || []; hasClaude = m.claude; store.set('agents', agents); if (!id && was !== newAgent() && !$('text').value) newChat(false); else { drawList(); if (!id && (!$('log').querySelector('.hello') || !$('log').querySelector('.wag') !== !(agents.length || missing.length))) hello(); paint() } } finally { following = false }; AG.fresh()
@@ -548,7 +548,7 @@ let calm = false; const listed = () => { if (calm) return; calm = true; drawHome
 setTimeout(() => listed(), 1500)
 function drawHome() {
   const box = $('homeIn'); if (!box) return
-  const all = (list.length ? list : store.get('homeList', [])).filter(s => !s.archived).sort((a, b) => b.at - a.at)
+  const all = (list.length ? list : store.get('homeList', [])).filter(s => !shelfOf(s)).sort((a, b) => b.at - a.at)
   const need = all.filter(s => s.asks), busy = all.filter(s => (s.busy || s.jobs) && !s.asks), rest = all.filter(s => !s.asks && !s.busy && !s.jobs).slice(0, 6)
   const row = s => { const k = s.asks ? 'ask' : s.busy || s.jobs ? 'busy' : s.unread ? 'new1' : '', d = k === 'ask' ? clawd('wave', s.agent) : k === 'busy' ? clawd('type', s.agent) : k && el('span', { className: 'st ' + k })
     return idOf(s.id, 'button', { className: 'hrow', onclick: () => openChat(s.id) }, d || null, el('span', { className: 'ht' }, el('b', { textContent: s.title }), el('small', { textContent: [s.asks ? 'Waiting for you' : s.busy ? 'Working' : s.unread && !s.jobs ? 'New reply' : '', s.jobs ? `${s.jobs} task${s.jobs > 1 ? 's' : ''} running` : '', s.agent ? agentName(s.agent) : '', short(s.cwd), s.where ? `in ${s.where}` : ''].filter(Boolean).join(' · ') })), el('time', { textContent: ago(s.at) })) }
@@ -621,6 +621,8 @@ const called = s => s.look?.name || s.project, tint = (p, look) => {
 const wear = (n, t) => { for (const k in t) n.style.setProperty('--' + k, t[k]) }
 addEventListener('pocket-tints', () => drawList())
 const byProject = () => store.get('byProject', true)
+// Where a chat is kept: '' is the list itself, 'old' the archive, 'made' the chats that agents started. One that waits for you is always in the list.
+const shelfOf = s => s.archived ? 'old' : s.from != null && !s.asks ? 'made' : ''
 let listBy = null, born = null, bornAt = 0, bornT = 0; const allOf = new Set()
 // The chats of a project you just opened drop in one after the other; what is under them moves out of the way.
 const drops = (p, from = 0) => { born = p; bornAt = from; clearTimeout(bornT); bornT = setTimeout(() => { born = null; drawList() }, 900) }
@@ -681,17 +683,22 @@ function drawList() {
   const known = list.some(s => s.project); if (known && !listBy) { listBy = el('div', { id: 'listby' }, segment('Sort chats', [[true, 'Projects'], [false, 'Recent']], byProject, v => { store.set('byProject', v); $('list').scrollTop = 0; if (v) drops(true); drawList() })); $('list').before(listBy) }
   const f = $('search').value.trim().toLowerCase(), box = $('list'), top = box.scrollTop; let day = ''
   const out = el('div')
-  const now = new Date().setHours(0, 0, 0, 0), tidy = known && !f && !showOld && byProject(); if (listBy) listBy.hidden = !!f || showOld; box.classList.toggle('tidy', tidy)
-  if (tidy) out.append(...grouped(list.filter(s => !s.archived).sort((a, b) => b.at - a.at)))
-  for (const s of [...list].sort((a, b) => (b.asks > 0) - (a.asks > 0) || b.at - a.at)) {
+  const now = new Date().setHours(0, 0, 0, 0), tidy = known && !f && !shelf && byProject(); if (listBy) listBy.hidden = !!f || !!shelf; box.classList.toggle('tidy', tidy)
+  if (tidy) out.append(...grouped(list.filter(s => !shelfOf(s)).sort((a, b) => b.at - a.at)))
+  // The chats of agents stand under the chat that started them, the last used first.
+  const last = new Map(), kin = !f && shelf === 'made'; if (kin) for (const s of list) if (shelfOf(s) === 'made') last.set(s.from, Math.max(last.get(s.from) || 0, s.at))
+  for (const s of [...list].sort((a, b) => (kin ? (last.get(b.from) || 0) - (last.get(a.from) || 0) || String(a.from).localeCompare(String(b.from)) : (b.asks > 0) - (a.asks > 0)) || b.at - a.at)) {
     if (tidy) break
     if (f && !(s.title + ' ' + s.cwd + ' ' + (s.project || '') + ' ' + (called(s) || '')).toLowerCase().includes(f) && !inText?.has(s.id)) continue
-    if (!f && !!s.archived !== showOld) continue
-    const d = s.asks ? 'Needs you' : s.at >= now ? 'Today' : s.at >= now - 864e5 ? 'Yesterday' : s.at >= now - 7 * 864e5 ? 'Past week' : 'Older'
+    if (!f && shelfOf(s) !== shelf) continue
+    const d = kin ? s.from ? `From ${list.find(x => x.id === s.from)?.title || 'an older chat'}` : 'Only a command' : s.asks ? 'Needs you' : s.at >= now ? 'Today' : s.at >= now - 864e5 ? 'Yesterday' : s.at >= now - 7 * 864e5 ? 'Past week' : 'Older'
     if (d !== day) out.append(el('h3', { textContent: day = d }))
     out.append(row(s, called(s) || short(s.cwd)))
   }
-  if (!f) { const n = list.filter(s => s.archived).length; if (n || showOld) out.append(el('button', { className: 'more', textContent: showOld ? 'Back to current chats' : `Archived (${n})`, onclick: () => { showOld = !showOld; drawList() } })) }
+  if (!f) {
+    const turn = (to, text) => out.append(el('button', { className: 'more', textContent: text, onclick: () => { shelf = to; box.scrollTop = 0; drawList() } })), n = k => list.filter(s => shelfOf(s) === k).length
+    if (shelf) turn('', 'Back to current chats'); else { if (n('made')) turn('made', `Started by agents (${n('made')})`); if (n('old')) turn('old', `Archived (${n('old')})`) }
+  }
   if (!out.children.length) out.append(el('h3', { textContent: f ? 'No chats match' : 'No chats yet' }))
   fill(box, [...out.childNodes])
   const wants = list.filter(s => s.asks).length; try { wants ? navigator.setAppBadge?.(wants)?.catch(() => {}) : navigator.clearAppBadge?.()?.catch(() => {}) } catch {}
@@ -2000,7 +2007,7 @@ function chatSheet(s) {
   const inp = el('input', { value: s.title }); inp.setAttribute('aria-label', 'Chat name'); const call = (n, a) => req(n, { id: s.id, ...a }).catch(e => toast(e.message))
   const move = () => { const names = [...new Map(list.filter(x => x.project).map(x => [x.project, called(x)]))].sort((a, b) => a[1].localeCompare(b[1])), to = name => { close(); call('project', { name }) }, own = el('input', { placeholder: 'New project name' }); own.setAttribute('aria-label', 'New project name'); sheet('Project', el('p', { textContent: 'Pocket finds the project from the files a chat works on. Choose another one here.' }), opt('Automatic', '', !s.moved, () => to(null)), ...names.map(([p, n]) => opt(n, '', s.moved && p === s.project, () => to(p))), opt('No project', '', s.moved && !s.project, () => to('')), own, btn('pri', 'Move', () => { if (own.value.trim()) to(own.value.trim()) })) }
   sheet('Chat', el('p', { textContent: short(s.cwd) }), inp, btn('pri', 'Rename', () => { close(); const t = inp.value.trim(); if (t) { if (s.id === id) { title = t; paint() } tx({ t: 'rename', id: s.id, title: t }) } }),
-    btn('sec', s.shared ? 'Shared page' : 'Share chat', () => { close(); shareChat(s.id) }), btn('sec', s.unread ? 'Mark as read' : 'Mark as unread', () => { close(); call('unread', { on: !s.unread }) }), btn('sec', s.archived ? 'Move out of archive' : 'Archive', () => { close(); call('archive', { on: !s.archived }) }), btn('sec', 'Copy chat ID', () => { close(); copyText(s.id) }), s.project == null ? null : btn('sec', `Project: ${called(s) || 'none'}`, move),
+    btn('sec', s.shared ? 'Shared page' : 'Share chat', () => { close(); shareChat(s.id) }), btn('sec', s.unread ? 'Mark as read' : 'Mark as unread', () => { close(); call('unread', { on: !s.unread }) }), btn('sec', s.archived ? 'Move out of archive' : 'Archive', () => { close(); call('archive', { on: !s.archived }) }), s.from != null && !s.archived ? btn('sec', 'Move to my chats', () => { close(); call('keep') }) : null, btn('sec', 'Copy chat ID', () => { close(); copyText(s.id) }), s.project == null ? null : btn('sec', `Project: ${called(s) || 'none'}`, move),
     btn('sec danger', 'Delete', () => sheet('Delete this chat?', el('p', { textContent: `“${s.title}” is deleted from the box${s.shared ? ', and its shared page is removed too' : ''}. This cannot be undone.` }), btn('sec danger', 'Delete', async () => { close(); try { await req('remove', { id: s.id }); if (s.id === id) newChat() } catch (e) { toast(e.message) } }), btn('pri', 'Keep it', close))))
 }
 

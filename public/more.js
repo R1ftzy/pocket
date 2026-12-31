@@ -450,7 +450,7 @@ export default function more(P) {
   const now = () => P.filesOn() && phone.matches ? 'files' : view
   function tabs() { const i = TABS.findIndex(t => t[0] === now()); [...$('tabs').children].forEach((b, n) => { b.classList.toggle('on', n === i); b.setAttribute('aria-current', n === i ? 'page' : 'false') }) }
   function recent(k, at) {
-    const l = P.list().filter(s => !s.archived), row = (t, d, f) => el('button', { onclick: () => { hide(); f() } }, el('b', { textContent: t }), d ? el('small', { textContent: d }) : null)
+    const l = P.list().filter(s => !s.archived && s.from == null), row = (t, d, f) => el('button', { onclick: () => { hide(); f() } }, el('b', { textContent: t }), d ? el('small', { textContent: d }) : null)
     const rows = k === 'chat' ? [...l.sort((a, b) => b.at - a.at).slice(0, 5).map(s => row(s.title, short(s.cwd), () => { chat(); P.openChat(s.id) })), row('New chat', '', () => { chat(); P.newChat() })]
       : k === 'files' ? [...new Set(l.map(s => s.cwd))].slice(0, 5).map(d => row(base(d) || '/', short(d), () => { show('chat'); P.openFiles(d) }))
       : k === 'term' ? [...terms.map(t => row(t.title, short(t.cwd), () => { show('term'); pick(t.id) })), row('New terminal', short(P.cwd()), () => newTerm())] : null

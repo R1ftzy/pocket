@@ -14,6 +14,7 @@ import { makeRpc, download, saved, save, receive } from './extras.mjs'
 import { makeMap } from './map.mjs'
 import { terms } from './term.mjs'
 import { projects } from './projects.mjs'
+import { madeBy } from './made.mjs'
 import { makeAgents, which } from './agents/index.mjs'
 import { makeGate } from './gate.mjs'
 import { makeHandoff, wrap, unwrap } from './handoff.mjs'
@@ -261,7 +262,7 @@ setInterval(() => {
   for (const [id, s] of now) {
     const was = before.get(id); if (!was) continue
     if (s.waiting && !was.waiting) notify(['other', 'ask'], id, `Needs you in ${s.where}`)
-    else if (was.busy && !s.busy && !s.waiting) notify(['other', 'done'], id, `Finished in ${s.where}`)
+    else if (was.busy && !s.busy && !s.waiting && startedBy(id) == null) notify(['other', 'done'], id, `Finished in ${s.where}`)
   }
   before = now
 }, 3000).unref()
@@ -475,11 +476,15 @@ const handoff = makeHandoff({ STATE, read: async id => lives.get(id)?.items || a
 
 // ---------- websocket API ----------
 const project = projects({ HOME, CONFIG, file: path.join(process.env.POCKET_STATE || path.join(HOME, '.local/state/pocket'), 'projects.json'), changed: () => pushList() })
+// Who started a chat, when that was not you. A chat you wrote in, or took out of there, is yours from then on.
+const startedBy = (id, size) => { if (saved.kept[id] || lives.has(id)) return null; const f = transcript(id); try { return f ? madeBy(id, f, size ?? fs.statSync(f).size) : null } catch { return null } }
 async function sessionList() {
   const other = openElsewhere()
-  const rows = (await listSessions({ limit: 150 }).catch(() => [])).filter(s => s.cwd && !s.cwd.startsWith('/tmp/'))
+  // An agent can start hundreds of chats in an hour. They are counted apart, so they never push yours out of the list.
+  const left = { own: 150, made: 150 }, rows = []
+  for (const s of await listSessions({ limit: 600 }).catch(() => [])) { if (!s.cwd || s.cwd.startsWith('/tmp/')) continue; s.from = startedBy(s.sessionId, s.fileSize) ?? undefined; if (left[s.from == null ? 'own' : 'made']-- > 0) rows.push(s) }
   const seen = new Set(rows.map(r => r.sessionId))
-  const list = rows.map(s => ({ id: s.sessionId, title: cut(s.customTitle || s.summary || s.firstPrompt || 'Untitled', 120), cwd: s.cwd, at: s.lastModified, archived: !!s.archived }))
+  const list = rows.map(s => ({ id: s.sessionId, title: cut(s.customTitle || s.summary || s.firstPrompt || 'Untitled', 120), cwd: s.cwd, at: s.lastModified, archived: !!s.archived, from: s.from }))
   list.push(...agents.rows()); for (const r of agents.rows()) seen.add(r.id)
   for (const l of lives.values()) if (!seen.has(l.id)) list.unshift({ id: l.id, title: l.items.find(i => i.k === 'user')?.text.slice(0, 80) || 'New chat', cwd: l.cwd, at: l.touched })
   return list.map(s => {
@@ -544,6 +549,7 @@ const api = {
     if (!text && !images.length) return
     const mode = MODES.includes(m.mode) ? m.mode : 'default'
     const pick = { mode, model: typeof m.model === 'string' ? m.model : '', effort: EFFORTS.includes(m.effort) ? m.effort : '', fast: m.fast === true, think: m.think !== false }
+    if (m.id && UUID.test(m.id) && !agents.has(m.id) && startedBy(m.id) != null) { saved.kept[m.id] = 1; save() }
     let l = m.id && lives.get(m.id), hand = null
     if (!l) {
       if (m.id && !UUID.test(m.id)) throw new Error('Bad chat id')

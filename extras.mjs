@@ -23,7 +23,7 @@ async function replaceFile(file, text) { const t = `${file}.${randomUUID().slice
 
 // ---------- small saved state: unread marks and bookmarks ----------
 const FILE = path.join(STATE, 'state.json')
-export const saved = { unread: {}, marks: {}, project: {}, look: {}, share: {} }
+export const saved = { unread: {}, marks: {}, project: {}, look: {}, share: {}, kept: {} }
 try { Object.assign(saved, JSON.parse(fs.readFileSync(FILE, 'utf8'))) } catch (e) { if (e.code !== 'ENOENT') console.warn('state.json could not be read:', e.message) }
 export function save() { fs.mkdirSync(STATE, { recursive: true, mode: 0o700 }); fs.writeFileSync(FILE + '.tmp', JSON.stringify(saved), { mode: 0o600 }); fs.renameSync(FILE + '.tmp', FILE) }
 
@@ -389,12 +389,13 @@ export function makeRpc({ lives, COMMON, cleanEnv, checkDir, CONFIG, toItems, hi
       if (Object.keys(look).length) saved.look[p] = look; else delete saved.look[p]; save(); pushList()
     },
     async archive({ id, on }) { if (agents.has(id)) return agents.archive(id, on); on ? await archiveSession(need(id)) : await unarchiveSession(need(id)); pushList() },
+    async keep({ id }) { saved.kept[need(id)] = 1; save(); pushList() },
     async unread({ id, on }) { if (on) saved.unread[need(id)] = 1; else delete saved.unread[id]; save(); pushList() },
     async remove({ id }) {
       if (openElsewhere().has(need(id))) throw new Error('This chat is open in another program. Close it there first.')
       const l = lives.get(id); if (l?.busy) throw new Error('Claude is still working in this chat. Stop it first.')
       if (saved.share[id] && pub) { try { await pub.drop(saved.share[id].slug) } catch (e) { throw new Error('Its shared page could not be removed, so the chat was kept. ' + e.message) } delete saved.share[id]; save() }
-      l?.close(); agents.has(id) ? await agents.remove(id) : await deleteSession(id); handoff.remove(id); delete saved.unread[id]; delete saved.marks[id]; delete saved.project[id]; save(); pushList()
+      l?.close(); agents.has(id) ? await agents.remove(id) : await deleteSession(id); handoff.remove(id); delete saved.unread[id]; delete saved.marks[id]; delete saved.project[id]; delete saved.kept[id]; save(); pushList()
     },
     async marks({ id, add, del }) {
       const m = saved.marks[need(id)] || []
